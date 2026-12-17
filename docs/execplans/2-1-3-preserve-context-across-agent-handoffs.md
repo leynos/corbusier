@@ -13,7 +13,7 @@ Implement roadmap item 2.1.3 from `docs/roadmap.md`:
 
 - Design: `docs/corbusier-design.md` §2.2.1, §4.1.1.1, §4.2.1.1
 - Testing: `docs/rstest-bdd-users-guide.md`,
-  `docs/pg-embed-setup-unpriv-users-guide.md`
+  `docs/pgtestkit-users-guide.md`
 - Architecture: Hexagonal (domain/ports/adapters separation)
 
 ______________________________________________________________________

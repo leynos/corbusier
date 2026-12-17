@@ -72,8 +72,12 @@ the first stop when choosing which document to read or update.
   suppression of GHSA-vfj7-8cjw-p6xm.
 - [Ortho config users' guide](ortho-config-users-guide.md) documents Ortho
   configuration usage.
-- [pg-embed setup for unprivileged users](pg-embed-setup-unpriv-users-guide.md)
-  explains local PostgreSQL setup constraints.
+- [pgtestkit users' guide](pgtestkit-users-guide.md) explains the embedded
+  PostgreSQL test harness and local setup constraints.
+- [pgtestkit v0.9.0 migration guide](pgtestkit-v0-9-0-migration-guide.md)
+  records the upgrade from v0.8.0 and earlier releases.
+- [pgtestkit v0.9.0 documentation provenance](pgtestkit-v0-9-0-provenance.md)
+  records the pinned upstream revision and vendoring tool revision.
 - [Reliable testing in Rust via dependency injection](reliable-testing-in-rust-via-dependency-injection.md)
   describes testability patterns for Rust code.
 - [Roadmap writing guide](roadmap-writing-guide.md) documents roadmap structure
