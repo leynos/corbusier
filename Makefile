@@ -1,4 +1,4 @@
-.PHONY: help all clean test typecheck build release lint yamllint actionlint fmt check-fmt markdownlint spelling test-workflow-contracts audit-exceptions audit-exceptions-test audit-commands-test nixie local-k8s-up local-k8s-down local-k8s-status local-k8s-logs frontend-install frontend-dev frontend-lint frontend-typecheck frontend-docs-check frontend-test frontend-test-a11y frontend-localizability frontend-semantic frontend-e2e audit audit-node rust-audit interrogate
+.PHONY: help all clean test typecheck build release lint yamllint actionlint fmt check-fmt markdownlint spelling test-workflow-contracts audit-exceptions audit-exceptions-test audit-commands-test nixie local-k8s-up local-k8s-down local-k8s-status local-k8s-logs frontend-install frontend-dev frontend-lint frontend-typecheck frontend-docs-check frontend-test frontend-test-a11y frontend-localizability frontend-semantic frontend-e2e audit audit-node rust-audit interrogate check-pgtestkit-tools prepare-pg-worker warm-postgres
 
 TARGET ?= corbusier
 
@@ -66,6 +66,11 @@ CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 BUILD_HOST_OS := $(shell uname -s)
 STANDARD_RUSTFLAGS := -Zthreads=8$(if $(filter Linux,$(BUILD_HOST_OS)), -Clink-arg=-fuse-ld=mold)
 
+# The embedded PostgreSQL harness version is read from Cargo.lock so the
+# installed pgtestkit and its sibling pg_worker cannot drift from the library.
+PGTESTKIT_VERSION := $(shell awk '$$0 == "name = \"pgtestkit\"" { found = 1; next } found && /^version = / { gsub(/"/, "", $$3); print $$3; exit }' Cargo.lock)
+PG_BINARY_CACHE_DIR ?= $(HOME)/.cache/pg-embedded/binaries
+
 build: target/debug/$(TARGET) ## Build debug binary
 release: target/release/$(TARGET) ## Build release binary
 
@@ -75,8 +80,74 @@ clean: ## Remove build artifacts
 	$(CARGO) clean
 	rm -f .typos-oxendict-base.json .typos-oxendict-base.toml
 
-test: ## Run tests with warnings treated as errors
-	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(CARGO) nextest run $(TEST_FLAGS) $(BUILD_JOBS)
+test: check-pgtestkit-tools ## Run tests with warnings treated as errors
+	PG_BINARY_CACHE_DIR="$(PG_BINARY_CACHE_DIR)" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(CARGO) nextest run $(TEST_FLAGS) $(BUILD_JOBS)
+
+check-pgtestkit-tools: ## Verify pgtestkit and its sibling pg_worker match Cargo.lock
+	@expected="$(PGTESTKIT_VERSION)"; \
+	if [ -z "$$expected" ]; then \
+		echo "pgtestkit is missing from Cargo.lock" >&2; \
+		exit 1; \
+	fi; \
+	setup="$$(command -v pgtestkit 2>/dev/null || true)"; \
+	if [ -z "$$setup" ]; then \
+		echo "pgtestkit not found; run: make prepare-pg-worker (or cargo binstall pgtestkit@$$expected)" >&2; \
+		exit 1; \
+	fi; \
+	actual="$$("$$setup" --version 2>/dev/null || true)"; \
+	if [ "$$actual" != "pgtestkit $$expected" ]; then \
+		echo "pgtestkit version mismatch: Cargo.lock requires pgtestkit $$expected, found '$$actual'; run: make prepare-pg-worker" >&2; \
+		exit 1; \
+	fi; \
+	worker="$${PG_EMBEDDED_WORKER:-}"; \
+	if [ -z "$$worker" ]; then \
+		worker="$$(command -v pg_worker 2>/dev/null || true)"; \
+		if [ -z "$$worker" ]; then \
+			echo "pg_worker not found; run: make prepare-pg-worker" >&2; \
+			exit 1; \
+		fi; \
+	fi; \
+	worker_dir="$$(cd "$$(dirname "$$worker")" 2>/dev/null && pwd -P || true)"; \
+	setup_dir="$$(cd "$$(dirname "$$setup")" 2>/dev/null && pwd -P || true)"; \
+	if [ "$$worker_dir" != "$$setup_dir" ] || [ "$$(basename "$$worker")" != "pg_worker" ]; then \
+		echo "pg_worker resolves to $$worker, not beside $$setup; set PG_EMBEDDED_WORKER to $$setup_dir/pg_worker or remove the stale worker from PATH" >&2; \
+		exit 1; \
+	fi; \
+	if [ ! -x "$$worker" ]; then \
+		echo "pg_worker not executable at $$worker; run: make prepare-pg-worker" >&2; \
+		exit 1; \
+	fi
+
+prepare-pg-worker: ## Install the pinned pgtestkit release with its matching pg_worker
+	@if $(MAKE) --no-print-directory check-pgtestkit-tools >/dev/null 2>&1; then \
+		echo "pgtestkit $(PGTESTKIT_VERSION) and sibling pg_worker are already installed"; \
+	else \
+		set -eu; \
+		expected="$(PGTESTKIT_VERSION)"; \
+		if [ -z "$$expected" ]; then \
+			echo "pgtestkit is missing from Cargo.lock" >&2; \
+			exit 1; \
+		fi; \
+		if ! command -v cargo-binstall >/dev/null 2>&1; then \
+			echo "cargo-binstall is required to install pgtestkit $$expected" >&2; \
+			exit 1; \
+		fi; \
+		cargo binstall --no-confirm --force \
+			--strategies crate-meta-data,quick-install "pgtestkit@$$expected"; \
+		$(MAKE) --no-print-directory check-pgtestkit-tools; \
+	fi
+
+warm-postgres: check-pgtestkit-tools ## Download embedded PostgreSQL binaries into PG_BINARY_CACHE_DIR
+	@set -eu; \
+	tmp="$$(mktemp -d)"; \
+	trap 'rm -rf "$$tmp"' EXIT HUP INT TERM; \
+	PG_BINARY_CACHE_DIR="$(PG_BINARY_CACHE_DIR)" \
+		PG_RUNTIME_DIR="$$tmp/runtime" PG_DATA_DIR="$$tmp/data" \
+		pgtestkit; \
+	if [ ! -d "$(PG_BINARY_CACHE_DIR)" ] || [ -z "$$(ls -A "$(PG_BINARY_CACHE_DIR)")" ]; then \
+		echo "PG_BINARY_CACHE_DIR is empty after warm-up: $(PG_BINARY_CACHE_DIR)" >&2; \
+		exit 1; \
+	fi
 
 typecheck: ## Run cargo type checks across the workspace
 	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(CARGO) check $(CARGO_FLAGS) $(BUILD_JOBS)

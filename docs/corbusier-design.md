@@ -2199,12 +2199,12 @@ MCP protocol support will require additional dependencies when implemented:
 
 #### 3.3.3 Development and Testing Dependencies
 
-| Crate                 | Version | Purpose                       | Registry  |
-| --------------------- | ------- | ----------------------------- | --------- |
-| rstest                | 0.26.1  | Parameterized test fixtures   | crates.io |
-| mockall               | 0.14.0  | Mock generation               | crates.io |
-| eyre                  | 0.6.12  | Error reporting for tests     | crates.io |
-| pg-embed-setup-unpriv | 0.3.0   | Embedded PostgreSQL for tests | crates.io |
+| Crate     | Version | Purpose                       | Registry  |
+| --------- | ------- | ----------------------------- | --------- |
+| rstest    | 0.26.1  | Parameterized test fixtures   | crates.io |
+| mockall   | 0.14.0  | Mock generation               | crates.io |
+| eyre      | 0.6.12  | Error reporting for tests     | crates.io |
+| pgtestkit | 0.9.0   | Embedded PostgreSQL for tests | crates.io |
 
 #### 3.3.4 Version Management Strategy
 
@@ -2305,9 +2305,9 @@ Use the in-memory repository for fast local iteration and unit tests that do
 not need persistence. SQLite is the default zero-configuration local database
 for lightweight development and tests that require a file-backed database. For
 integration tests that need database features (constraints, triggers,
-transactions), use embedded PostgreSQL via `pg-embed-setup-unpriv`. SQLite
-remains a local-only option and is excluded from the production persistence
-layer implementation.
+transactions), use embedded PostgreSQL via `pgtestkit`. SQLite remains a
+local-only option and is excluded from the production persistence layer
+implementation.
 
 #### 3.5.2 Data Persistence Strategies
 

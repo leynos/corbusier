@@ -678,7 +678,6 @@ work.
 | `migrations/..._add_mcp_servers_table/up.sql`           | Adds `mcp_servers` with `transport` JSONB.                                                           | New migrations: `workspace_runtimes`, `workspace_mcp_wires`, `hook_invocations`, `validation_snapshots`, prompt/bundle registries if persisted.              | Med           |
 | `src/agent_backend/domain/capabilities.rs`              | Agent capability flags (`supports_streaming`, `supports_tool_calls`, content types).                 | Extend with `PromptSurfaceCapabilities` and ACP-related constraints; create capability-to-disposition mapping for validation.                                | Med           |
 | `src/agent_backend/services/registry.rs`                | Backend registry and discovery.                                                                      | Add runtime-spec resolution: map backend registry entries to `AgentRuntimeSpec` and launch via Podbot when backend is “podbot-hosted”.                       | Med           |
-| `src/worker/*` and `src/bin/pg_worker.rs`               | Background work infrastructure.                                                                      | Add background sweeps: stale wire cleanup, hook timeout handling, and possibly Podbot reconcile loops.                                                       | Med           |
 
 ## Prompt, bundles, and validation
 

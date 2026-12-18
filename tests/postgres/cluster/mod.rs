@@ -1,383 +1,155 @@
 //! Cluster lifecycle helpers for `PostgreSQL` integration tests.
-mod env_utils;
-mod fs_utils;
-mod shared_dir;
+//!
+//! The embedded cluster is provided by the `pgtestkit` library's documented
+//! fixtures. Each test process starts one shared cluster handle, while
+//! `pgtestkit` gives every cluster its own data directory and setup lock, so
+//! tests do not serialise on a process-wide test group.
+//!
+//! The database and template helpers in `pgtestkit` 0.9.0 are blocking. Tests
+//! run inside a Tokio runtime, so they call those helpers through the shared
+//! [`run_blocking`] wrapper. The temporary-database guard is also dropped on a
+//! dedicated OS thread because its blocking cleanup opens a `postgres` client
+//! whose runtime cannot be started from a Tokio worker thread. Both shims are
+//! tracked by [upstream issue #515](https://github.com/leynos/pg-embed-setup-unpriv/issues/515),
+//! which proposes async database helpers and an async drop path.
 #[cfg(test)]
 mod timezone_tests;
-mod worker_helpers;
-use self::env_utils::{drop_privileges_if_root, env_vars_to_os, worker_env_changes};
-use self::fs_utils::{cleanup_stale_postmaster_pid, sync_password_from_file, sync_port_from_pid};
-use crate::test_helpers::EnvVarGuard;
-use diesel::prelude::*;
-use once_cell::sync::OnceCell;
-use pg_embedded_setup_unpriv::worker_process_test_api::WorkerOperation;
-use pg_embedded_setup_unpriv::{ExecutionPrivileges, TestBootstrapSettings, bootstrap_for_tests};
-use postgresql_embedded::{PostgreSQL, Settings, Status};
+
+use pgtestkit::fixtures::shared_cluster_handle;
 use rstest::fixture;
-use std::io::{self, Write};
-use std::sync::{Mutex, OnceLock};
-use tokio::runtime::Runtime;
+use std::io;
+
+/// Error type shared by the `PostgreSQL` integration test helpers.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
-static SHARED_CLUSTER: OnceCell<ManagedCluster> = OnceCell::new();
-static TEMPLATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-/// RAII guard for temporary test databases.
+
+/// Shared `PostgreSQL` cluster handle used by integration tests.
+pub type PostgresCluster = &'static pgtestkit::ClusterHandle;
+
+/// Runs a blocking `pgtestkit` database operation away from the async runtime.
 ///
-/// Automatically drops the database when the guard goes out of scope.
-pub struct TemporaryDatabase {
-    cluster: &'static ManagedCluster,
-    name: String,
-    url: String,
+/// The blocking `postgres` client used by `pgtestkit` 0.9.0 starts a runtime
+/// internally, so calling these helpers directly from a Tokio worker thread
+/// panics. This wrapper is the single seam until upstream issue #515 ships
+/// async database and template helpers.
+///
+/// # Errors
+///
+/// Returns any error produced by `operation`, or a join error if the blocking
+/// task is cancelled.
+pub async fn run_blocking<T, F>(operation: F) -> Result<T, BoxError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, BoxError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|err| Box::new(err) as BoxError)?
 }
+
+/// RAII guard for a temporary test database.
+///
+/// The guard owns a `pgtestkit::TemporaryDatabase` and drops it on a fresh
+/// thread so its blocking cleanup does not nest a runtime on a Tokio worker.
+/// Until upstream issue #515 provides an async drop path, callers must rely on
+/// `Drop` rather than calling the library's consuming drop methods.
+pub struct TemporaryDatabase {
+    inner: Option<pgtestkit::TemporaryDatabase>,
+}
+
 impl TemporaryDatabase {
-    const fn new(cluster: &'static ManagedCluster, name: String, url: String) -> Self {
-        Self { cluster, name, url }
+    const fn new(inner: pgtestkit::TemporaryDatabase) -> Self {
+        Self { inner: Some(inner) }
     }
+
     /// Returns the database name.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        self.inner
+            .as_ref()
+            .map_or("", pgtestkit::TemporaryDatabase::name)
     }
+
     /// Returns the database URL.
     #[must_use]
     pub fn url(&self) -> &str {
-        &self.url
+        self.inner
+            .as_ref()
+            .map_or("", pgtestkit::TemporaryDatabase::url)
     }
 }
+
 impl Drop for TemporaryDatabase {
     fn drop(&mut self) {
-        if let Err(err) = self.cluster.drop_database(&self.name)
-            && writeln!(
-                io::stderr(),
-                "Failed to drop test database {}: {err}",
-                self.name
-            )
-            .is_err()
-        {
-            // Ignore stderr failures during cleanup reporting.
-        }
-    }
-}
-/// Shared `PostgreSQL` cluster handle for integration tests.
-pub type PostgresCluster = &'static ManagedCluster;
-/// Lightweight connection wrapper for building database URLs.
-#[derive(Debug, Clone)]
-pub struct ClusterConnection {
-    settings: Settings,
-}
-impl ClusterConnection {
-    /// Builds a database URL for the provided database name.
-    #[must_use]
-    pub fn database_url(&self, database: &str) -> String {
-        self.settings.url(database)
-    }
-}
-/// Managed embedded `PostgreSQL` cluster for test lifecycles.
-pub struct ManagedCluster {
-    bootstrap: TestBootstrapSettings,
-    env_vars: Vec<(String, Option<String>)>,
-    runtime: Option<Runtime>,
-    postgres: Option<PostgreSQL>,
-}
-/// Prepares the installation, then starts the in-process server.
-async fn setup_postgres(postgres: &mut PostgreSQL) -> Result<(), BoxError> {
-    postgres
-        .setup()
-        .await
-        .map_err(|err| Box::new(err) as BoxError)?;
-    if !matches!(postgres.status(), Status::Started) {
-        postgres
-            .start()
-            .await
-            .map_err(|err| Box::new(err) as BoxError)?;
-    }
-    Ok(())
-}
-impl ManagedCluster {
-    fn new() -> Result<Self, BoxError> {
-        let (worker_env, port_guard) = worker_env_changes()?;
-        let worker_guard = EnvVarGuard::set_many(&worker_env);
-        let mut bootstrap = bootstrap_for_tests().map_err(|err| Box::new(err) as BoxError)?;
-        drop(worker_guard);
-        drop(port_guard);
-        sync_password_from_file(&mut bootstrap.settings)?;
-        let env_vars = bootstrap.environment.to_env();
-        let mut cluster = Self {
-            bootstrap,
-            env_vars,
-            runtime: None,
-            postgres: None,
-        };
-        cluster.start()?;
-        Ok(cluster)
-    }
-    /// Returns a connection helper for generating database URLs.
-    #[must_use]
-    pub fn connection(&self) -> ClusterConnection {
-        ClusterConnection {
-            settings: self.bootstrap.settings.clone(),
-        }
-    }
-    /// Creates a database using the provided template name.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the database cannot be created.
-    pub fn create_database_from_template(
-        &self,
-        db_name: &str,
-        template: &str,
-    ) -> Result<(), BoxError> {
-        let sql = format!(
-            "CREATE DATABASE {} TEMPLATE {}",
-            quote_identifier(db_name),
-            quote_identifier(template),
-        );
-        self.execute_admin_sql(&sql)
-    }
-
-    /// Drops the named database from the cluster.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the database cannot be dropped.
-    pub fn drop_database(&self, db_name: &str) -> Result<(), BoxError> {
-        let sql = format!("DROP DATABASE {}", quote_identifier(db_name));
-        self.execute_admin_sql(&sql)
-    }
-
-    /// Ensures a template database exists and has migrations applied.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if template creation or migration fails.
-    pub async fn ensure_template_exists<F>(
-        &self,
-        template: &str,
-        migrate: F,
-    ) -> Result<(), BoxError>
-    where
-        F: FnOnce(String) -> Result<(), BoxError> + Send + 'static,
-    {
-        let admin_url = self.connection().database_url("postgres");
-        let template_name = template.to_owned();
-        let template_name_for_drop = template.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let lock = TEMPLATE_LOCK.get_or_init(|| Mutex::new(()));
-            let _guard = lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-            if database_exists_with_url(&admin_url, &template_name)? {
-                return Ok(());
-            }
-
-            create_database_with_url(&admin_url, &template_name)?;
-            if let Err(err) = migrate(template_name) {
-                drop_template_after_failure(&admin_url, &template_name_for_drop);
-                return Err(err);
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|err| Box::new(err) as BoxError)?
-    }
-
-    /// Creates a temporary database from a template for test usage.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the database cannot be created from the template.
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Part of async API for consistency"
-    )]
-    pub async fn temporary_database_from_template(
-        &'static self,
-        db_name: &str,
-        template: &str,
-    ) -> Result<TemporaryDatabase, BoxError> {
-        self.create_database_from_template(db_name, template)?;
-        let database_url = self.connection().database_url(db_name);
-        Ok(TemporaryDatabase::new(
-            self,
-            db_name.to_owned(),
-            database_url,
-        ))
-    }
-
-    fn start(&mut self) -> Result<(), BoxError> {
-        let env_vars = env_vars_to_os(&self.env_vars);
-        cleanup_stale_postmaster_pid(&self.bootstrap.settings)?;
-        match self.bootstrap.privileges {
-            ExecutionPrivileges::Root => {
-                let started = self.start_via_worker().is_ok()
-                    && database_exists_with_url(
-                        &self.connection().database_url("postgres"),
-                        "postgres",
-                    )
-                    .is_ok();
-                if started {
-                    Ok(())
-                } else {
-                    let env_guard = drop_privileges_if_root("nobody", &env_vars)?;
-                    self.start_in_process(&env_vars, env_guard)
+        if let Some(inner) = self.inner.take() {
+            let spawned = std::thread::Builder::new()
+                .name("pgtestkit-temp-db-drop".to_owned())
+                .spawn(move || drop(inner));
+            let handle = match spawned {
+                Ok(handle) => handle,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        "failed to spawn temporary database cleanup thread"
+                    );
+                    return;
                 }
+            };
+            if handle.join().is_err() {
+                tracing::warn!("temporary database cleanup thread panicked");
             }
-            ExecutionPrivileges::Unprivileged => self.start_in_process(&env_vars, None),
         }
     }
-
-    fn start_in_process(
-        &mut self,
-        env_vars: &[(std::ffi::OsString, Option<std::ffi::OsString>)],
-        env_guard: Option<EnvVarGuard>,
-    ) -> Result<(), BoxError> {
-        let settings = self.bootstrap.settings.clone();
-        let _env_guard = env_guard.unwrap_or_else(|| EnvVarGuard::set_many(env_vars));
-
-        // Run PostgreSQL startup in a separate thread to avoid runtime nesting issues
-        let result = std::thread::scope(|s| {
-            s.spawn(|| {
-                let mut postgres = PostgreSQL::new(settings);
-
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|e| Box::new(e) as BoxError)?;
-
-                runtime.block_on(setup_postgres(&mut postgres))?;
-
-                let cluster_settings = postgres.settings().clone();
-                Ok::<(Runtime, PostgreSQL, Settings), BoxError>((
-                    runtime,
-                    postgres,
-                    cluster_settings,
-                ))
-            })
-            .join()
-            .map_err(|_| Box::new(std::io::Error::other("thread panicked")) as BoxError)?
-        });
-
-        let (runtime, postgres, cluster_settings) = result?;
-        self.bootstrap.settings = cluster_settings;
-        sync_port_from_pid(&mut self.bootstrap.settings)?;
-        self.runtime = Some(runtime);
-        self.postgres = Some(postgres);
-
-        Ok(())
-    }
-
-    /// Runs worker setup and start, then reads the selected port.
-    fn start_via_worker(&mut self) -> Result<(), BoxError> {
-        self.run_worker_operation(WorkerOperation::Setup, self.bootstrap.setup_timeout)?;
-        self.run_worker_operation(WorkerOperation::Start, self.bootstrap.start_timeout)?;
-        sync_port_from_pid(&mut self.bootstrap.settings)?;
-        Ok(())
-    }
-
-    fn stop(&mut self) -> Result<(), BoxError> {
-        let Some(postgres) = self.postgres.take() else {
-            if matches!(self.bootstrap.privileges, ExecutionPrivileges::Root) {
-                self.run_worker_operation(WorkerOperation::Stop, self.bootstrap.shutdown_timeout)?;
-            }
-            return Ok(());
-        };
-
-        let Some(runtime) = &self.runtime else {
-            return Ok(());
-        };
-
-        runtime.block_on(async {
-            postgres
-                .stop()
-                .await
-                .map_err(|err| Box::new(err) as BoxError)
-        })?;
-        Ok(())
-    }
-
-    fn execute_admin_sql(&self, sql: &str) -> Result<(), BoxError> {
-        execute_admin_sql_with_url(&self.connection().database_url("postgres"), sql)
-    }
 }
 
-fn drop_template_after_failure(admin_url: &str, template_name: &str) {
-    let drop_err = match drop_database_with_url(admin_url, template_name) {
-        Ok(()) => return,
-        Err(err) => err,
-    };
-
-    if writeln!(
-        io::stderr(),
-        "Failed to drop template database {template_name} after migration error: {drop_err}"
-    )
-    .is_err()
-    {
-        // Ignore stderr failures during cleanup reporting.
-    }
-}
-
-fn execute_admin_sql_with_url(admin_url: &str, sql: &str) -> Result<(), BoxError> {
-    let mut conn = PgConnection::establish(admin_url).map_err(|err| Box::new(err) as BoxError)?;
-    diesel::sql_query(sql)
-        .execute(&mut conn)
-        .map_err(|err| Box::new(err) as BoxError)?;
-    Ok(())
-}
-
-fn create_database_with_url(admin_url: &str, db_name: &str) -> Result<(), BoxError> {
-    let sql = format!("CREATE DATABASE {}", quote_identifier(db_name));
-    execute_admin_sql_with_url(admin_url, &sql)
-}
-
-fn drop_database_with_url(admin_url: &str, db_name: &str) -> Result<(), BoxError> {
-    let sql = format!("DROP DATABASE {}", quote_identifier(db_name));
-    execute_admin_sql_with_url(admin_url, &sql)
-}
-
-fn database_exists_with_url(admin_url: &str, db_name: &str) -> Result<bool, BoxError> {
-    #[derive(diesel::QueryableByName)]
-    struct ExistsRow {
-        #[diesel(sql_type = diesel::sql_types::Bool)]
-        exists: bool,
-    }
-
-    let mut conn = PgConnection::establish(admin_url).map_err(|err| Box::new(err) as BoxError)?;
-    let row =
-        diesel::sql_query("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS exists")
-            .bind::<diesel::sql_types::Text, _>(db_name)
-            .get_result::<ExistsRow>(&mut conn)
-            .map_err(|err| Box::new(err) as BoxError)?;
-    Ok(row.exists)
-}
-
-impl Drop for ManagedCluster {
-    fn drop(&mut self) {
-        if let Err(err) = self.stop()
-            && writeln!(io::stderr(), "Failed to stop PostgreSQL cluster: {err}").is_err()
-        {
-            // Ignore stderr failures during cleanup reporting.
-        }
-    }
+/// Creates a temporary database cloned from a template.
+///
+/// This is the async-test wrapper around `pgtestkit`'s blocking
+/// `temporary_database_from_template` method, tracked by upstream issue #515.
+///
+/// # Errors
+///
+/// Returns an error if the template does not exist, the database cannot be
+/// created, or the blocking worker fails.
+pub async fn temporary_database_from_template(
+    cluster: PostgresCluster,
+    db_name: &str,
+    template: &str,
+) -> Result<TemporaryDatabase, BoxError> {
+    let owned_db_name = db_name.to_owned();
+    let owned_template = template.to_owned();
+    run_blocking(move || {
+        cluster
+            .temporary_database_from_template(owned_db_name, owned_template)
+            .map(TemporaryDatabase::new)
+            .map_err(|err| Box::new(err) as BoxError)
+    })
+    .await
 }
 
 /// Provides a `PostgreSQL` test cluster suitable for the current test runner.
+///
+/// The synchronous `pgtestkit` constructor builds and owns a runtime, so it is
+/// called on a fresh scoped thread where no test runtime is active.
+///
+/// # Errors
+///
+/// Returns a skip marker error when the cluster cannot start.
 #[fixture]
 pub fn postgres_cluster() -> Result<PostgresCluster, BoxError> {
     shared_cluster()
 }
 
 fn shared_cluster() -> Result<PostgresCluster, BoxError> {
-    SHARED_CLUSTER
-        .get_or_try_init(ManagedCluster::new)
-        .map_err(|err| {
-            Box::new(std::io::Error::other(format!(
-                "SKIP-TEST-CLUSTER: failed to start PostgreSQL: {err}"
-            ))) as BoxError
-        })
+    let outcome = std::thread::scope(|scope| scope.spawn(shared_cluster_handle).join());
+    match outcome {
+        Ok(Ok(handle)) => Ok(handle),
+        Ok(Err(error)) => Err(skip_error(&error)),
+        Err(_) => Err(skip_error(&"cluster bootstrap thread panicked")),
+    }
 }
 
-fn quote_identifier(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
+fn skip_error(error: &impl std::fmt::Display) -> BoxError {
+    Box::new(io::Error::other(format!(
+        "SKIP-TEST-CLUSTER: failed to start PostgreSQL: {error}"
+    )))
 }

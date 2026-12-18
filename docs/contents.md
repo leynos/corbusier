@@ -78,6 +78,8 @@ the first stop when choosing which document to read or update.
   records the upgrade from v0.8.0 and earlier releases.
 - [pgtestkit v0.9.0 documentation provenance](pgtestkit-v0-9-0-provenance.md)
   records the pinned upstream revision and vendoring tool revision.
+- [Postmortem: adopting pgtestkit v0.9.0](postmortems/pgtestkit-v0-9-0-adoption.md)
+  records the harness migration evidence, measurements, and upstream findings.
 - [Reliable testing in Rust via dependency injection](reliable-testing-in-rust-via-dependency-injection.md)
   describes testability patterns for Rust code.
 - [Roadmap writing guide](roadmap-writing-guide.md) documents roadmap structure

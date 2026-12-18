@@ -25,8 +25,6 @@
 //! - `http_api_task_contract_tests`: Golden HTTP task contract fixture coverage
 
 mod http_api_test_helpers;
-mod test_helpers;
-mod worker_locator;
 
 mod postgres {
     //! Groups the `PostgreSQL` integration suites behind a shared module root.

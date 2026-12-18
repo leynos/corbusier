@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
-    BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, postgres_cluster, test_request_context,
+    BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, postgres_cluster,
+    temporary_database_from_template, test_request_context,
 };
 
 struct TaskTestContext {
@@ -29,9 +30,9 @@ struct TaskTestContext {
 }
 
 async fn setup_task_context(cluster: PostgresCluster) -> Result<TaskTestContext, BoxError> {
-    let db = cluster
-        .temporary_database_from_template(&format!("task_{}", Uuid::new_v4()), TEMPLATE_DB)
-        .await?;
+    let db =
+        temporary_database_from_template(cluster, &format!("task_{}", Uuid::new_v4()), TEMPLATE_DB)
+            .await?;
     let url = db.url().to_owned();
 
     let manager = ConnectionManager::<PgConnection>::new(url);
