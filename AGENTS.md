@@ -386,10 +386,10 @@ project:
   is confined to the child process. A test manipulating the environment
   in-process does not qualify, whatever layer it claims to occupy.
 - **Local form:** This repository enables only mockable's `clock` feature, so
-  `MockEnv` (behind the `mock` feature) is unavailable; integration-test
-  fixtures that must change process environment variables use `EnvVarGuard` in
-  `tests/test_helpers/mod.rs`, and new code should inject the environment
-  instead.
+  `MockEnv` (behind the `mock` feature) is unavailable. Integration-test
+  fixtures must still avoid mutating the process environment: use injected
+  environment values such as `pgtestkit`'s `MapEnv` and `*_with_env`
+  constructors, or isolate the change to a subprocess.
 
 ### Dependency management
 

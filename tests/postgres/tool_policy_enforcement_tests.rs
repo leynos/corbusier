@@ -38,7 +38,8 @@ use uuid::Uuid;
 
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
-    BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, postgres_cluster, test_request_ctx,
+    BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, postgres_cluster,
+    temporary_database_from_template, test_request_ctx,
 };
 
 type HookEngineTestService = HookEngineService<
@@ -72,12 +73,12 @@ struct PgGovernanceContext {
 }
 
 async fn setup_context(cluster: PostgresCluster) -> Result<PgGovernanceContext, BoxError> {
-    let db = cluster
-        .temporary_database_from_template(
-            &format!("tool_policy_enforcement_{}", Uuid::new_v4()),
-            TEMPLATE_DB,
-        )
-        .await?;
+    let db = temporary_database_from_template(
+        cluster,
+        &format!("tool_policy_enforcement_{}", Uuid::new_v4()),
+        TEMPLATE_DB,
+    )
+    .await?;
     let manager = ConnectionManager::<PgConnection>::new(db.url());
     let pool: HookExecutionPgPool = diesel::r2d2::Pool::builder()
         .max_size(2)

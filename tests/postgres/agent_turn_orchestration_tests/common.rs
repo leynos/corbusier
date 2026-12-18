@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
     BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, insert_conversation, postgres_cluster,
+    temporary_database_from_template,
 };
 
 pub type TestOrchestrator = AgentTurnOrchestratorService<
@@ -51,9 +52,12 @@ pub struct OrchestrationContext {
 }
 
 async fn setup_context(cluster: PostgresCluster) -> Result<OrchestrationContext, BoxError> {
-    let db = cluster
-        .temporary_database_from_template(&format!("turn_orch_{}", Uuid::new_v4()), TEMPLATE_DB)
-        .await?;
+    let db = temporary_database_from_template(
+        cluster,
+        &format!("turn_orch_{}", Uuid::new_v4()),
+        TEMPLATE_DB,
+    )
+    .await?;
     let manager = ConnectionManager::<PgConnection>::new(db.url().to_owned());
     let pool: BackendPgPool = diesel::r2d2::Pool::builder()
         .max_size(5)
