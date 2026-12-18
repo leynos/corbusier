@@ -1,20 +1,79 @@
 //! Concurrency behaviour tests for orchestrated agent turns against `PostgreSQL`.
 
+use async_trait::async_trait;
 use chrono::Duration;
 use corbusier::agent_backend::{
-    domain::{TurnExecutionRequest, TurnExecutionResult, TurnSession, TurnSessionStatus},
-    ports::TurnSessionRepositoryError,
+    adapters::memory::InMemoryAgentRuntime,
+    domain::{
+        AgentBackendRegistration, RuntimeSessionId, TurnExecutionRequest, TurnExecutionResult,
+        TurnSession, TurnSessionStatus,
+    },
+    ports::{AgentRuntimePort, AgentRuntimeResult, TurnSessionRepositoryError},
     services::{
         AgentTurnOrchestrationError, AgentTurnOrchestratorConfig, AgentTurnOrchestratorPorts,
         AgentTurnOrchestratorService, ExecuteAgentTurnRequest,
     },
 };
 use rstest::rstest;
+use std::sync::Arc;
 use std::time::Duration as StdDuration;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::common::{OrchestrationContext, context, ensure_conversation_exists, register_backend};
 use crate::postgres::helpers::BoxError;
+
+/// Runtime wrapper that pauses session creation so a concurrent call can race
+/// the reservation deterministically.
+struct PausedSessionRuntime {
+    inner: Arc<InMemoryAgentRuntime>,
+    entered_create_session: Arc<Notify>,
+    release_create_session: Arc<Notify>,
+}
+
+impl PausedSessionRuntime {
+    fn new(inner: Arc<InMemoryAgentRuntime>) -> Self {
+        Self {
+            inner,
+            entered_create_session: Arc::new(Notify::new()),
+            release_create_session: Arc::new(Notify::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentRuntimePort for PausedSessionRuntime {
+    async fn create_session(
+        &self,
+        backend: &AgentBackendRegistration,
+        conversation_id: Uuid,
+    ) -> AgentRuntimeResult<RuntimeSessionId> {
+        self.entered_create_session.notify_one();
+        self.release_create_session.notified().await;
+        self.inner.create_session(backend, conversation_id).await
+    }
+
+    async fn teardown_session(
+        &self,
+        backend: &AgentBackendRegistration,
+        runtime_session_id: &RuntimeSessionId,
+    ) -> AgentRuntimeResult<()> {
+        self.inner
+            .teardown_session(backend, runtime_session_id)
+            .await
+    }
+
+    async fn execute_turn(
+        &self,
+        backend: &AgentBackendRegistration,
+        runtime_session_id: &RuntimeSessionId,
+        request: &TurnExecutionRequest,
+    ) -> AgentRuntimeResult<TurnExecutionResult> {
+        self.inner
+            .execute_turn(backend, runtime_session_id, request)
+            .await
+    }
+}
 
 #[rstest]
 #[tokio::test(flavor = "multi_thread")]
@@ -117,6 +176,20 @@ async fn concurrent_execute_turn_creates_single_active_session(
         backend_id,
         TurnExecutionRequest::new(conversation_id, "second turn", Vec::new()),
     );
+    let paused_runtime = Arc::new(PausedSessionRuntime::new(ctx.runtime.clone()));
+    let entered_create_session = Arc::clone(&paused_runtime.entered_create_session);
+    let release_create_session = Arc::clone(&paused_runtime.release_create_session);
+    let first_service = AgentTurnOrchestratorService::with_config(
+        AgentTurnOrchestratorPorts {
+            backend_registry: ctx.backend_registry.clone(),
+            turn_sessions: ctx.session_repository.clone(),
+            runtime: paused_runtime,
+            tool_router: ctx.router.clone(),
+            clock: ctx.clock.clone(),
+        },
+        AgentTurnOrchestratorConfig::new(Duration::minutes(5))
+            .map_err(|err| Box::new(err) as BoxError)?,
+    );
     let second_service = AgentTurnOrchestratorService::with_config(
         AgentTurnOrchestratorPorts {
             backend_registry: ctx.backend_registry.clone(),
@@ -129,10 +202,13 @@ async fn concurrent_execute_turn_creates_single_active_session(
             .map_err(|err| Box::new(err) as BoxError)?,
     );
 
-    let (first_result, second_result) = tokio::join!(
-        ctx.service.execute_turn(&ctx.ctx, first_request),
-        second_service.execute_turn(&ctx.ctx, second_request)
-    );
+    let first_ctx = ctx.ctx.clone();
+    let first_task =
+        tokio::spawn(async move { first_service.execute_turn(&first_ctx, first_request).await });
+    entered_create_session.notified().await;
+    let second_result = second_service.execute_turn(&ctx.ctx, second_request).await;
+    release_create_session.notify_one();
+    let first_result = first_task.await.map_err(|err| Box::new(err) as BoxError)?;
     let results = [first_result, second_result];
     let success_count = results.iter().filter(|result| result.is_ok()).count();
     assert_eq!(

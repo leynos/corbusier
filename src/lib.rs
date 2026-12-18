@@ -39,4 +39,3 @@ pub mod task;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod tool_registry;
-pub mod worker;
