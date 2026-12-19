@@ -8,13 +8,16 @@ lifecycle, environment mutation, port reservation, pinned directory, and
 template-locking machinery built around `pg-embed-setup-unpriv` 0.7.0. The
 migration delivered every required removal while retaining the `PostgreSQL`
 integration suite's per-test database isolation, UTC time-zone regression
-coverage, and both privilege paths supported by the library.
+coverage, and both privilege paths supported by the library; the
+root-to-`nobody` branch was exercised under a rootless user namespace as
+recorded below.
 
 The library's documented fixtures, template cloning, binary cache, per-cluster
 data directories, and setup lock removed roughly 1,700 lines of harness code.
-The pre-removal benchmark found no material worker overhead: on an equivalent
-lifecycle the library's worker path was faster than the retired in-process
-unprivileged path on this host. Adoption exposed two library-level issues that
+The pre-removal benchmark recorded full lifecycles, but the retired in-process
+path bypassed the library's binary-cache integration, so those timings do not
+isolate worker-hop overhead; the explicit database start phases differed by
+only a few milliseconds. Adoption exposed two library-level issues that
 required small, explicitly documented shims or upstream follow-up: blocking
 database helpers and the temporary-database drop path cannot run on a Tokio
 worker thread (tracked by upstream #515), and the consuming drop methods run
@@ -108,7 +111,8 @@ The prerequisite checks were recorded before code changes:
   `InvalidArgs("unknown operation '--version'; expected setup, start,
   stop, cleanup, or cleanup-full")`
   (upstream #522), which is why the repository check verifies version through
-  `pgtestkit --version` and co-location with the sibling `pg_worker`.
+  `pgtestkit --version`, co-location with the sibling `pg_worker`, and a stamp
+  of both binaries' digests written by `make prepare-pg-worker`.
 
 ## Documentation assessment
 
@@ -240,11 +244,12 @@ behaviour. The changes were:
   CLI with throwaway runtime and data directories to populate
   `PG_BINARY_CACHE_DIR`.
 - CI now installs the release archive through `make prepare-pg-worker` instead
-  of building a worker from source, caches `pgtestkit` and `pg_worker` together
-  with `~/.cache/pg-embedded/binaries`, runs `make warm-postgres` before
-  coverage, installs `libpq-dev` for Diesel's system `libpq` link, installs the
-  runtime preflight packages, and runs `coverage-main.yml` on `ubuntu-24.04`
-  because `ubuntu-latest` (26.04) lacks `libxml2.so.2`.
+  of building a worker from source, caches `pgtestkit`, `pg_worker`, and their
+  `.pgtestkit-install` stamp together with `~/.cache/pg-embedded/binaries`, runs
+  `make warm-postgres` before coverage, installs `libpq-dev` for Diesel's
+  system `libpq` link, installs the runtime preflight packages, and runs
+  `coverage-main.yml` on `ubuntu-24.04` because `ubuntu-latest` (26.04) lacks
+  `libxml2.so.2`.
 
 The mandatory removals from issue #330 are all complete.
 
@@ -263,10 +268,10 @@ Table 1: Disposition of the mandatory-removal mechanisms from issue #330.
 | Direct `postgresql_embedded` and `pg-embed-setup-unpriv` dependencies | Removed; `pgtestkit` is a dev-dependency only.                                                   |
 <!-- markdownlint-enable MD058 -->
 
-## Worker-overhead measurements before removal
+## Pre-removal lifecycle benchmark
 
-The issue required measuring the retired in-process path against the library's
-worker path under equivalent conditions before deletion. A scratch harness in
+The issue asked for measurements of the retired in-process path against the
+library's worker path before deletion. A scratch harness in
 `/home/leynos/scratch/pgtestkit-adoption-bench` used `pg-embed-setup-unpriv`
 0.7.0 with `postgresql_embedded` 0.22.0 for the old path and `pgtestkit` 0.9.0
 with the installed 0.9.0 `pg_worker` for the new path. Both ran the same
@@ -274,13 +279,16 @@ lifecycle: bootstrap/setup, start, create a template and apply the repository
 migrations, clone a temporary database, run `SELECT current_database()`, drop
 the clone, stop, and clean up. Each run used fresh data and install
 directories; the warm runs copied a populated `19.0.0` binary cache, and the
-cold runs started with an empty cache. The host reported Rocky Linux 10 (kernel
-`6.12.0-211.62.1.el10_2.x86_64`), 24 logical CPUs, and 125 GiB RAM; the runs
-used uid 1000 (unprivileged) while other agents shared the host and compile
-admission had capacity four. The benchmark binary was a dev build with
+cold runs started with an empty cache. However, the old path called
+`postgresql_embedded` directly and bypassed `pg-embed-setup-unpriv`'s binary
+cache integration, so the paths did not have equivalent cache behaviour and
+their totals do not isolate worker-hop overhead. The host reported Rocky Linux
+10 (kernel `6.12.0-211.62.1.el10_2.x86_64`), 24 logical CPUs, and 125 GiB RAM;
+the runs used uid 1000 (unprivileged) while other agents shared the host and
+compile admission had capacity four. The benchmark binary was a dev build with
 `opt-level = 1`; root mode was not available on this host and was not measured.
-The shared host load is a limitation of these wall-clock figures and is why the
-comparison relies on repeated runs and phase timings as well as totals.
+The shared host load is a further limitation of these wall-clock figures and is
+why interpretation relies on phase timings as well as totals.
 
 <!-- markdownlint-disable MD058 -->
 Table 2: Bootstrap and lifecycle phase timings before and after removing the
@@ -314,12 +322,14 @@ Additional observations from the raw runs:
   Host process HWM was about 97–98 MB for the old in-process path and about
   9.2–9.3 MB for the new path because the test process no longer embeds the
   database runtime.
-- The variation between warm repetitions (old setup 2068–2722 ms, new start
-  total 966–1080 ms) is larger than the difference attributable to the worker
-  hop. The measurement does not show material worker overhead, so no upstream
-  performance investigation was raised from this evidence. The remaining cost
-  is dominated by `postgresql_embedded` setup/start, template migration, and
-  host load; template and clone costs were similar across paths.
+- The explicit start phases were close (old start 107.8–109.3 ms, new start
+  111–115 ms), while warm setup totals differed mainly because only the new
+  path used the binary cache. Host variation between warm repetitions (old
+  setup 2068–2722 ms, new reported start total 966–1080 ms) is also larger than
+  the few milliseconds separating the explicit start phases. These figures
+  therefore do not isolate worker-hop overhead, and no upstream performance
+  investigation was raised from them. Template and clone costs were similar
+  across paths.
 
 ## Post-adoption verification and performance
 
@@ -379,18 +389,50 @@ the repository's default profile and no serial test group.
   `pgtestkit not found; run: make prepare-pg-worker ...`. A fake
   `pgtestkit 0.8.0` exits 2 with the Cargo.lock 0.9.0 mismatch message. A
   `PG_EMBEDDED_WORKER` outside the setup binary's resolved directory exits 2
-  with the sibling-path message. With the real pair installed,
+  with the sibling-path message. A missing `.pgtestkit-install` stamp exits 2
+  with the missing-metadata message. With the real pair installed,
   `make prepare-pg-worker` exits 0 and reports that the pinned tools are
   already installed; `make warm-postgres` exits 0 against the warm cache.
+- **Worker identity and binding:** `make test` exports the resolved
+  `PG_EMBEDDED_WORKER` path, so a stale `target/debug/pg_worker` beside the
+  test executable cannot shadow the verified `PATH` worker; the workflow
+  contract test models pgtestkit's lookup order with a stale local worker and a
+  valid `PATH` worker. `make prepare-pg-worker` writes `.pgtestkit-install`
+  with the locked version and SHA-256 digests of both binaries; replacing
+  `pg_worker` in the same directory makes `make check-pgtestkit-tools` exit 2
+  with the metadata-mismatch message, and the next `make prepare-pg-worker`
+  reinstalls the release pair and rewrites the stamp.
 - **Shutdown and cleanup:** Repeated local runs, including the full 112-test
   parallel suite and the fresh-root test, left no `postgres` processes and no
   cluster data directories. Exited processes leave their per-cluster `.lock` and
   `.pgpass` files until the next bootstrap, as documented; subsequent
   bootstraps removed the previous process's files.
-- **Privilege modes:** Unprivileged execution was exercised throughout.
-  Root-to-`nobody` execution could not be exercised on this uid-1000 host and
-  is covered by the library's upstream tests; no local root-mode result is
-  claimed.
+- **Interrupted run:** A direct sequential run of the compiled `postgres` test
+  binary used a unique `PG_EMBED_ROOT` under `/tmp/pgtestkit-interrupt-verify`
+  and the warm cache. While a live postmaster PID `2233003` was recorded in
+  `data/2232563-1797713410945729959-0/postmaster.pid`, the test process was
+  force-killed with `SIGKILL`. Immediately after the kill, `ps` showed the
+  postmaster as a defunct process and `postmaster.pid` had been removed, while
+  the data directory and its per-process `.lock` and `.pgpass` files remained.
+  After a bounded wait, no `postgres` or `pg_worker` process remained for that
+  root; the orphan watcher had stopped the server. Re-running
+  `postgres::cluster::timezone_tests::postgres_connection_accepts_utc` against
+  the same root and cache passed (1 passed in 0.83 s), removed the stale
+  `2232563-...` data directory, and left only the new exited process's `.lock`
+  and `.pgpass` files and `.claim-guard`; no postmaster remained.
+- **Privilege modes:** Unprivileged execution was exercised throughout. The
+  root-to-`nobody` branch was exercised on the same Rocky Linux 10 host through
+  `podman unshare`, which provided euid 0 in a rootless user namespace with a
+  mapped subordinate UID for `nobody` (UID 65534 in the namespace). With
+  `PG_EMBED_ROOT=/tmp/pgtestkit-root-verify/embed`, a warm copied cache, and
+  `PG_EMBEDDED_WORKER=/tmp/pgtestkit-root-verify/bin/pg_worker`, the test
+  `postgres::cluster::timezone_tests::postgres_connection_accepts_utc` passed 1
+  test in 2.09 s. `ps` inside the namespace recorded the `pg_worker` and
+  `postgres` processes as UID 65534 (`nobody`); after the run no `postgres` or
+  `pg_worker` process remained, the cluster data directory was removed, and the
+  shared install tree remained. This is a rootless user-namespace root path,
+  not a host-wide root login; no host-wide root login was available on the
+  uid-1000 development host. No library gap was found in either run.
 
 ### Performance comparison and interpretation
 
@@ -402,12 +444,16 @@ the repository's default profile and no serial test group.
   parallelism, not a like-for-like library speedup. It demonstrates that the
   per-cluster data-directory design removes the old single-slot bottleneck
   without port or lock errors.
-- The pre-removal lifecycle benchmark (table above) is the like-for-like
-  worker-overhead comparison: with a warm cache the library worker path took
-  1.496-1.624 s wall versus 2.705-3.301 s for the retired in-process path,
-  while postmaster RSS was unchanged at about 26 MB. The fresh-cache run's
-  extra time is dominated by downloading/extracting a 119 MB cache and
-  installing the 118 MB tree; warm setup then drops to 573-650 ms.
+- The pre-removal lifecycle benchmark (table above) does not isolate worker
+  overhead: the retired in-process path bypassed the library's binary-cache
+  integration, so it spent 2068-2722 ms in setup against 573-650 ms for the new
+  path, a difference attributable to cache behaviour rather than the worker
+  hop. The explicit start phases were similar (107.8-109.3 ms old versus
+  111-115 ms new), while postmaster RSS was unchanged at about 26 MB. The new
+  warm path took 1.496-1.624 s wall versus 2.705-3.301 s for the old path, but
+  that total also includes the cache difference. The fresh-cache run's extra
+  time is dominated by downloading/extracting a 119 MB cache and installing the
+  118 MB tree; warm setup then drops to 573-650 ms.
 - Resource observations: `/var/tmp/pg-embed-1000` held a 546 MB shared install
   tree and per-process slots; the default binary cache under
   `~/.cache/pg-embedded/binaries` was 380 MB before this work, and each fresh
@@ -415,9 +461,9 @@ the repository's default profile and no serial test group.
   data directory was found after teardown.
 - **Unmeasured or limited:** CI lane durations and worker-install time on the
   GitHub-hosted runners are recorded in the pull-request run rather than from
-  this loaded developer host. Root-mode performance, cold network time under CI
-  bandwidth, and long-running suite memory across multi-core hosts other than
-  this one remain unmeasured.
+  this loaded developer host. Host-wide root performance, cold network time
+  under CI bandwidth, and long-running suite memory across multi-core hosts
+  other than this one remain unmeasured.
 
 ### Local gate results
 
@@ -425,8 +471,8 @@ All local commit gates were run sequentially from the migrated worktree on the
 same host and host toolchain:
 
 - `make fmt` and `make check-fmt` pass (Rust formatting and `mdtablefix`).
-- `make lint` exits 0. It runs `make interrogate` (184 definitions, 100%
-  documented), `make test-workflow-contracts` (39 passed, including the new
+- `make lint` exits 0. It runs `make interrogate` (190 definitions, 100%
+  documented), `make test-workflow-contracts` (41 passed, including the new
   `pgtestkit_tools_test.py` cases), `make yamllint`, `make actionlint`,
   `cargo doc --no-deps`,
   `cargo clippy --all-targets --all-features -- -D warnings`,
@@ -436,8 +482,9 @@ same host and host toolchain:
 - `make test` exits 0 with the default `TEST_FLAGS`
   (`--all-targets --all-features`) and the warm binary cache: 1132 tests across
   23 binaries, 1132 passed, 0 failed, 1 skipped (a pre-existing `#[ignore]`
-  test in `src/message/tests/models_tests.rs`), 16.217 s wall time after an 81
-  m 33 s build queued behind other agents' compiles. The 112 `postgres` tests
+  test in `src/message/tests/models_tests.rs`), 21.945 s wall time after the
+  repaired target directory was rebuilt from scratch; the `make test` command
+  exported the verified `PG_EMBEDDED_WORKER` path. The 112 `postgres` tests
   that actually connected to `PostgreSQL` are the suite recorded above.
 - After the full run no `postgres` process remained; `/var/tmp/pg-embed-1000`
   contained only the shared install tree and per-process `.lock` and `.pgpass`
@@ -626,8 +673,13 @@ that are not visible from the primary API signatures:
   reported upstream as
   [#542](https://github.com/leynos/pg-embed-setup-unpriv/issues/542).
 - Because `pg_worker --version` fails in v0.9.0 (#522), version alignment uses
-  the setup binary's version plus sibling co-location and executable checks,
-  rather than comparing two printed versions.
+  the setup binary's version, sibling co-location and executable checks, and a
+  `.pgtestkit-install` stamp recording the locked version and SHA-256 digests
+  of both binaries after the release install. `make test` also exports the
+  verified worker path as `PG_EMBEDDED_WORKER`, because with that override
+  unset the library resolves `CARGO_BIN_EXE_pg_worker` or a stale
+  `target/debug/pg_worker` beside the test executable instead of the verified
+  worker on `PATH`.
 - Removing `pg-embed-setup-unpriv` removed its bundled `pq-sys` link path for
   Diesel, so CI needed `libpq-dev` and the documentation needed to state that
   Diesel now links the system `libpq`.
@@ -652,15 +704,16 @@ that are not visible from the primary API signatures:
   nextest's process-per-test model, each test process still bootstraps its own
   cluster and creates its own template; the suite no longer serializes tests,
   but it pays per-process bootstrap work.
-- Worker version alignment relies on `pgtestkit --version` plus sibling
-  checking until #522 provides a worker version query.
+- Worker version alignment relies on `pgtestkit --version`, sibling checking,
+  and the install stamp's binary digests until #522 provides a worker version
+  query.
 - The warm-up target uses the setup-only CLI, which currently requires a
   worker even though it does not start a server (#526); it therefore depends on
   `check-pgtestkit-tools` first.
-- Root privilege execution was not exercised on the development host (uid
-  1000); the library's root path is delegated to `pg_worker` and is covered by
-  upstream tests, but no local root-mode observation was recorded for this
-  migration.
+- Root privilege execution was exercised only through a rootless user
+  namespace (`podman unshare`), which reaches pgtestkit's root-to-`nobody`
+  branch; a host-wide root login was not available on the uid-1000 development
+  host.
 - CI coverage timings could only be compared after the change reached the
   remote lane; see the post-adoption section for what was observed and what
   remains unverified.
