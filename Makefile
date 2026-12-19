@@ -69,6 +69,20 @@ STANDARD_RUSTFLAGS := -Zthreads=8$(if $(filter Linux,$(BUILD_HOST_OS)), -Clink-a
 # The embedded PostgreSQL harness version is read from Cargo.lock so the
 # installed pgtestkit and its sibling pg_worker cannot drift from the library.
 PGTESTKIT_VERSION := $(shell awk '$$0 == "name = \"pgtestkit\"" { found = 1; next } found && /^version = / { gsub(/"/, "", $$3); print $$3; exit }' Cargo.lock)
+# pgtestkit 0.9.0's pg_worker has no version query (upstream issue #522), so
+# prepare-pg-worker records the locked version and the digests of both
+# binaries in a stamp beside them. check-pgtestkit-tools rejects a sibling
+# that no longer matches that release install.
+PGTESTKIT_STAMP_NAME := .pgtestkit-install
+PGTESTKIT_WORKER_SELECTED := $(if $(strip $(PG_EMBEDDED_WORKER)),$(strip $(PG_EMBEDDED_WORKER)),$(shell command -v pg_worker 2>/dev/null || true))
+# pgtestkit resolves CARGO_BIN_EXE_pg_worker and a target/debug/pg_worker beside
+# the test executable when PG_EMBEDDED_WORKER is unset. Passing the verified
+# PATH worker in PG_EMBEDDED_WORKER binds tests to it instead of letting a
+# stale local worker win.
+PGTESTKIT_WORKER := $(shell set -eu; selected="$(strip $(PGTESTKIT_WORKER_SELECTED))"; \
+	if [ -z "$$selected" ]; then exit 0; fi; \
+	dir="$$(cd "$$(dirname "$$selected")" 2>/dev/null && pwd -P)" || exit 0; \
+	printf '%s/%s\n' "$$dir" "$$(basename "$$selected")")
 PG_BINARY_CACHE_DIR ?= $(HOME)/.cache/pg-embedded/binaries
 
 build: target/debug/$(TARGET) ## Build debug binary
@@ -81,10 +95,11 @@ clean: ## Remove build artifacts
 	rm -f .typos-oxendict-base.json .typos-oxendict-base.toml
 
 test: check-pgtestkit-tools ## Run tests with warnings treated as errors
-	PG_BINARY_CACHE_DIR="$(PG_BINARY_CACHE_DIR)" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(CARGO) nextest run $(TEST_FLAGS) $(BUILD_JOBS)
+	PG_EMBEDDED_WORKER="$(PGTESTKIT_WORKER)" PG_BINARY_CACHE_DIR="$(PG_BINARY_CACHE_DIR)" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(CARGO) nextest run $(TEST_FLAGS) $(BUILD_JOBS)
 
 check-pgtestkit-tools: ## Verify pgtestkit and its sibling pg_worker match Cargo.lock
-	@expected="$(PGTESTKIT_VERSION)"; \
+	@set -eu; \
+	expected="$(PGTESTKIT_VERSION)"; \
 	if [ -z "$$expected" ]; then \
 		echo "pgtestkit is missing from Cargo.lock" >&2; \
 		exit 1; \
@@ -116,6 +131,26 @@ check-pgtestkit-tools: ## Verify pgtestkit and its sibling pg_worker match Cargo
 	if [ ! -x "$$worker" ]; then \
 		echo "pg_worker not executable at $$worker; run: make prepare-pg-worker" >&2; \
 		exit 1; \
+	fi; \
+	stamp="$$setup_dir/$(PGTESTKIT_STAMP_NAME)"; \
+	if [ ! -f "$$stamp" ]; then \
+		echo "pgtestkit install metadata missing at $$stamp; run: make prepare-pg-worker" >&2; \
+		exit 1; \
+	fi; \
+	hash_file() { \
+		if command -v sha256sum >/dev/null 2>&1; then \
+			sha256sum "$$1" | awk '{print $$1}'; \
+		else \
+			shasum -a 256 "$$1" | awk '{print $$1}'; \
+		fi; \
+	}; \
+	setup_sha="$$(hash_file "$$setup")"; \
+	worker_sha="$$(hash_file "$$worker")"; \
+	if ! grep -qx "version=$$expected" "$$stamp" || \
+		! grep -qx "pgtestkit_sha256=$$setup_sha" "$$stamp" || \
+		! grep -qx "pg_worker_sha256=$$worker_sha" "$$stamp"; then \
+		echo "pgtestkit install metadata at $$stamp does not match $$setup and $$worker; run: make prepare-pg-worker" >&2; \
+		exit 1; \
 	fi
 
 prepare-pg-worker: ## Install the pinned pgtestkit release with its matching pg_worker
@@ -134,6 +169,44 @@ prepare-pg-worker: ## Install the pinned pgtestkit release with its matching pg_
 		fi; \
 		cargo binstall --no-confirm --force \
 			--strategies crate-meta-data,quick-install "pgtestkit@$$expected"; \
+		setup="$$(command -v pgtestkit 2>/dev/null || true)"; \
+		if [ -z "$$setup" ]; then \
+			echo "pgtestkit not found on PATH after install; add the Cargo bin directory to PATH" >&2; \
+			exit 1; \
+		fi; \
+		actual="$$("$$setup" --version 2>/dev/null || true)"; \
+		if [ "$$actual" != "pgtestkit $$expected" ]; then \
+			echo "installed pgtestkit does not report pgtestkit $$expected (found '$$actual')" >&2; \
+			exit 1; \
+		fi; \
+		worker="$${PG_EMBEDDED_WORKER:-}"; \
+		if [ -z "$$worker" ]; then \
+			worker="$$(command -v pg_worker 2>/dev/null || true)"; \
+		fi; \
+		if [ -z "$$worker" ]; then \
+			echo "pg_worker not found after install; check the pgtestkit release archive" >&2; \
+			exit 1; \
+		fi; \
+		worker_dir="$$(cd "$$(dirname "$$worker")" 2>/dev/null && pwd -P || true)"; \
+		setup_dir="$$(cd "$$(dirname "$$setup")" 2>/dev/null && pwd -P || true)"; \
+		if [ "$$worker_dir" != "$$setup_dir" ] || [ "$$(basename "$$worker")" != "pg_worker" ] || [ ! -x "$$worker" ]; then \
+			echo "pg_worker resolves to $$worker, not beside $$setup; set PG_EMBEDDED_WORKER to $$setup_dir/pg_worker or remove the stale worker from PATH" >&2; \
+			exit 1; \
+		fi; \
+		hash_file() { \
+			if command -v sha256sum >/dev/null 2>&1; then \
+				sha256sum "$$1" | awk '{print $$1}'; \
+			else \
+				shasum -a 256 "$$1" | awk '{print $$1}'; \
+			fi; \
+		}; \
+		setup_sha="$$(hash_file "$$setup")"; \
+		worker_sha="$$(hash_file "$$worker")"; \
+		stamp="$$setup_dir/$(PGTESTKIT_STAMP_NAME)"; \
+		tmp_stamp="$$stamp.tmp"; \
+		printf 'version=%s\npgtestkit_sha256=%s\npg_worker_sha256=%s\n' \
+			"$$expected" "$$setup_sha" "$$worker_sha" > "$$tmp_stamp"; \
+		mv "$$tmp_stamp" "$$stamp"; \
 		$(MAKE) --no-print-directory check-pgtestkit-tools; \
 	fi
 

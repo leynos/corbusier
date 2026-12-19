@@ -117,6 +117,7 @@ jobs:
           path: |
             ~/.cargo/bin/pgtestkit
             ~/.cargo/bin/pg_worker
+            ~/.cargo/bin/.pgtestkit-install
           key: pgtestkit-${{ hashFiles('Cargo.lock') }}-${{ runner.os }}
       - name: Cache PostgreSQL binaries
         id: cache-pg-binaries

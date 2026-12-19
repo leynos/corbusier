@@ -2,14 +2,18 @@
 
 The embedded PostgreSQL harness needs the `pgtestkit` setup binary and a
 matching sibling `pg_worker`. These tests hold the Makefile and both coverage
-workflows to that rule: `make test` must verify the tools against `Cargo.lock`,
-CI must install the pinned release archive rather than building a worker from
-source, and the warm-up step must populate the binary cache before tests run.
+workflows to that rule: `make test` must verify the tools against `Cargo.lock`
+and bind the verified worker to the test process, CI must install the pinned
+release archive rather than building a worker from source, and the warm-up step
+must populate the binary cache before tests run.
 """
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +24,88 @@ ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 COVERAGE_MAIN = ROOT / ".github" / "workflows" / "coverage-main.yml"
+CARGO_STUB = """#!/bin/sh
+set -eu
+if [ "$1" = "binstall" ]; then
+    dir="$(dirname "$0")"
+    cat > "$dir/pgtestkit" <<'PGTESTKIT'
+#!/bin/sh
+if [ "$1" = "--version" ]; then
+    printf 'pgtestkit 0.9.0\\n'
+    exit 0
+fi
+exit 1
+PGTESTKIT
+    printf '#!/bin/sh\\nexit 0\\n' > "$dir/pg_worker"
+    chmod +x "$dir/pgtestkit" "$dir/pg_worker"
+    exit 0
+fi
+if [ -n "${PG_EMBEDDED_WORKER:-}" ]; then
+    selected="$PG_EMBEDDED_WORKER"
+elif [ -n "${CARGO_BIN_EXE_pg_worker:-}" ]; then
+    selected="$CARGO_BIN_EXE_pg_worker"
+elif [ -x "target/debug/pg_worker" ]; then
+    selected="target/debug/pg_worker"
+else
+    selected="$(command -v pg_worker 2>/dev/null || printf 'unresolved')"
+fi
+printf '%s\\n' "$selected" > "$PGTESTKIT_TEST_CAPTURE"
+"""
 
 
 def _read(path: Path) -> str:
     """Return the text of *path*."""
     return path.read_text(encoding="utf-8")
+
+
+def _sha256(path: Path) -> str:
+    """Return the hexadecimal SHA-256 digest of *path*."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_executable(path: Path, content: str) -> None:
+    """Write an executable shell script at *path*."""
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _fixture_project(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+    """Create a minimal Makefile project with fake pgtestkit tools and cargo."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "Makefile").write_text(_read(MAKEFILE), encoding="utf-8")
+    (project / "Cargo.lock").write_text(
+        '[[package]]\nname = "pgtestkit"\nversion = "0.9.0"\n',
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "cargo", CARGO_STUB)
+    _write_executable(bin_dir / "cargo-binstall", "#!/bin/sh\nexit 0\n")
+    env = os.environ.copy()
+    for key in (
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "MFLAGS",
+        "MAKEFLAGS",
+        "PG_EMBEDDED_WORKER",
+    ):
+        env.pop(key, None)
+    env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+    return project, bin_dir, env
+
+
+def _run_make(
+    project: Path, env: dict[str, str], target: str
+) -> subprocess.CompletedProcess[str]:
+    """Run *target* in the fixture *project* and return the completed process."""
+    return subprocess.run(
+        ["make", "-C", str(project), target],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
 
 
 def _recipe(makefile: str, target: str) -> str:
@@ -75,6 +156,9 @@ def test_check_target_covers_version_and_sibling_worker() -> None:
     assert "worker_dir" in recipe and "setup_dir" in recipe, (
         "the check must compare the worker and setup binary directories"
     )
+    assert "pgtestkit_sha256" in recipe and "pg_worker_sha256" in recipe, (
+        "the check must verify the recorded release binary digests"
+    )
 
 
 def test_prepare_target_installs_release_archive() -> None:
@@ -86,6 +170,79 @@ def test_prepare_target_installs_release_archive() -> None:
     )
     assert "pgtestkit@$$expected" in recipe, (
         "prepare-pg-worker must install the Cargo.lock version"
+    )
+
+
+def test_prepare_writes_install_stamp_and_rejects_changed_sibling(
+    tmp_path: Path,
+) -> None:
+    """A replaced worker in the same directory must fail the install check."""
+    project, bin_dir, env = _fixture_project(tmp_path)
+    prepared = _run_make(project, env, "prepare-pg-worker")
+    assert prepared.returncode == 0, (
+        f"prepare-pg-worker failed: {prepared.stdout}{prepared.stderr}"
+    )
+    setup = bin_dir / "pgtestkit"
+    worker = bin_dir / "pg_worker"
+    stamp = bin_dir / ".pgtestkit-install"
+    expected_stamp = (
+        "version=0.9.0\n"
+        f"pgtestkit_sha256={_sha256(setup)}\n"
+        f"pg_worker_sha256={_sha256(worker)}\n"
+    )
+    assert stamp.read_text(encoding="utf-8") == expected_stamp, (
+        "prepare-pg-worker must record the version and digests of both binaries"
+    )
+    checked = _run_make(project, env, "check-pgtestkit-tools")
+    assert checked.returncode == 0, (
+        f"check-pgtestkit-tools rejected the fresh install: "
+        f"{checked.stdout}{checked.stderr}"
+    )
+    _write_executable(worker, "#!/bin/sh\nexit 1\n")
+    stale = _run_make(project, env, "check-pgtestkit-tools")
+    assert stale.returncode != 0, (
+        "check-pgtestkit-tools accepted a replaced pg_worker in the same directory"
+    )
+    assert "does not match" in stale.stderr, (
+        f"the check must explain the metadata mismatch: {stale.stderr}"
+    )
+    reinstalled = _run_make(project, env, "prepare-pg-worker")
+    assert reinstalled.returncode == 0, (
+        f"prepare-pg-worker did not repair a mismatched sibling: "
+        f"{reinstalled.stdout}{reinstalled.stderr}"
+    )
+    rechecked = _run_make(project, env, "check-pgtestkit-tools")
+    assert rechecked.returncode == 0, (
+        f"check-pgtestkit-tools rejected the repaired install: "
+        f"{rechecked.stdout}{rechecked.stderr}"
+    )
+
+
+def test_test_target_binds_verified_worker_past_stale_local_worker(
+    tmp_path: Path,
+) -> None:
+    """A stale target/debug/pg_worker must not win over the verified PATH worker."""
+    project, bin_dir, env = _fixture_project(tmp_path)
+    prepared = _run_make(project, env, "prepare-pg-worker")
+    assert prepared.returncode == 0, (
+        f"prepare-pg-worker failed: {prepared.stdout}{prepared.stderr}"
+    )
+    stale_worker = project / "target" / "debug" / "pg_worker"
+    stale_worker.parent.mkdir(parents=True)
+    _write_executable(stale_worker, "#!/bin/sh\n# stale local worker\nexit 1\n")
+    capture = tmp_path / "captured-worker"
+    env["PGTESTKIT_TEST_CAPTURE"] = str(capture)
+    tested = _run_make(project, env, "test")
+    assert tested.returncode == 0, (
+        f"make test failed in fixture: {tested.stdout}{tested.stderr}"
+    )
+    assert stale_worker.is_file(), "the stale local worker precondition is missing"
+    assert capture.is_file(), "the cargo stub did not record a selected worker"
+    selected = capture.read_text(encoding="utf-8").strip()
+    verified = str((bin_dir / "pg_worker").resolve())
+    assert selected == verified, (
+        f"make test selected {selected!r} instead of the verified worker "
+        f"{verified!r}"
     )
 
 
@@ -125,6 +282,9 @@ def test_workflows_use_release_worker_and_warm_cache() -> None:
         )
         assert "~/.cache/postgresql_embedded" not in workflow, (
             f"{path.name} must use the pgtestkit binary cache path"
+        )
+        assert "~/.cargo/bin/.pgtestkit-install" in workflow, (
+            f"{path.name} must cache the pgtestkit install metadata"
         )
         install = _step_index(path, "make prepare-pg-worker")
         warm = _step_index(path, "make warm-postgres")
