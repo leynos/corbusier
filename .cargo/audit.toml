@@ -11,16 +11,14 @@
 # An entry is a deferral, not a fix. Removing the cause removes the entry.
 #
 # advisory: RUSTSEC-2026-0258
-# expires-at: 2026-12-17
+# expires-at: 2027-03-19
 # justification: h2 0.3.27, unbounded empty DATA frames, fixed in 0.4.16.
 #   `actix-http` is the only dependent and every 3.x release through the
-#   current 3.20.0 requires `h2 ^0.3.27`, so no lockfile move and no in-major
-#   bump reaches 0.4. The lockfile resolves `actix-http` 3.19.0 to reach the
-#   patched Zstd dependency line; that release still requires `h2 ^0.3.27`.
-#   The remedy is upstream;
-#   the request is drafted and this entry expires three months from
-#   2026-09-17 so the wait is re-examined rather than forgotten.
-#   The full rationale is
+#   current 3.23.2 requires `h2 ^0.3.27`, so no lockfile move and no in-major
+#   bump reaches 0.4. The lockfile resolves an `actix-http` 3.x release, which
+#   still requires `h2 ^0.3.27`. The remedy is upstream; the request is
+#   drafted and this entry expires three months from 2026-12-19 so the wait is
+#   re-examined rather than forgotten. The full rationale is
 #   `docs/dependency-policy-exception-h2-empty-data-frames.md`.
 #
 # advisory: RUSTSEC-2026-0594
