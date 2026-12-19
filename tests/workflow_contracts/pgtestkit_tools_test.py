@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
+
+from workflow_loader import load_workflow
+from workflow_reading import steps as workflow_steps
 
 ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"
@@ -85,8 +89,29 @@ def test_prepare_target_installs_release_archive() -> None:
     )
 
 
+def _step_index(path: Path, needle: str) -> int:
+    """Return the index of the first workflow step whose text contains *needle*.
+
+    Parsing through the strict loader keeps the order check tied to the actual
+    step list rather than to a substring search over the YAML source.
+    """
+    document = load_workflow(_read(path))
+    steps: list[dict[Any, Any]] = workflow_steps(document)
+    for index, step in enumerate(steps):
+        haystack = " ".join(
+            str(step.get(key, "")) for key in ("name", "run", "uses")
+        )
+        if needle in haystack:
+            return index
+    raise AssertionError(f"{path.name} must have a step containing {needle!r}")
+
+
 def test_workflows_use_release_worker_and_warm_cache() -> None:
     """Both lanes need the prebuilt worker pair and a warmed binary cache."""
+    test_step = {
+        CI: "generate-coverage",
+        COVERAGE_MAIN: "generate-coverage",
+    }
     for path in (CI, COVERAGE_MAIN):
         workflow = _read(path)
         assert "make prepare-pg-worker" in workflow, (
@@ -100,6 +125,15 @@ def test_workflows_use_release_worker_and_warm_cache() -> None:
         )
         assert "~/.cache/postgresql_embedded" not in workflow, (
             f"{path.name} must use the pgtestkit binary cache path"
+        )
+        install = _step_index(path, "make prepare-pg-worker")
+        warm = _step_index(path, "make warm-postgres")
+        tests = _step_index(path, test_step[path])
+        assert install < warm, (
+            f"{path.name} must install pgtestkit before warming the binary cache"
+        )
+        assert warm < tests, (
+            f"{path.name} must warm the binary cache before running PostgreSQL tests"
         )
 
 

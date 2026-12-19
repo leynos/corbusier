@@ -185,6 +185,10 @@ Gaps, ambiguities, and documentation findings:
   (`injected_env` in the source) is not described in the guide; the explicit
   configuration path's ignoring of `PG_EMBEDDED_WORKER` is described. This is
   related to #520 and #521.
+- The migration guide's recorder checklist item uses second-person wording
+  ("your recorder"), which conflicts with this repository's documentation
+  style. Vendored guides are preserved verbatim per the adoption requirements,
+  so the wording was not edited locally; it should be corrected upstream.
 
 ## Harness requirements and migration decisions
 
@@ -242,8 +246,10 @@ behaviour. The changes were:
   runtime preflight packages, and runs `coverage-main.yml` on `ubuntu-24.04`
   because `ubuntu-latest` (26.04) lacks `libxml2.so.2`.
 
-The mandatory removals from issue #330 are all complete:
+The mandatory removals from issue #330 are all complete.
 
+<!-- markdownlint-disable MD058 -->
+Table 1: Disposition of the mandatory-removal mechanisms from issue #330.
 | Removal item                                                          | Outcome                                                                                          |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Local `pg_worker`, `WorkerPayload`, re-exec                           | Deleted with its tests; library worker installed from the release archive.                       |
@@ -255,6 +261,7 @@ The mandatory removals from issue #330 are all complete:
 | `PG_DATA_DIR`/`PG_RUNTIME_DIR` pinning                                | Deleted; per-cluster data directories and shared install tree are library-owned.                 |
 | Port reservation via `resolve_pg_port`                                | Deleted; library port allocation is used.                                                        |
 | Direct `postgresql_embedded` and `pg-embed-setup-unpriv` dependencies | Removed; `pgtestkit` is a dev-dependency only.                                                   |
+<!-- markdownlint-enable MD058 -->
 
 ## Worker-overhead measurements before removal
 
@@ -275,6 +282,9 @@ admission had capacity four. The benchmark binary was a dev build with
 The shared host load is a limitation of these wall-clock figures and is why the
 comparison relies on repeated runs and phase timings as well as totals.
 
+<!-- markdownlint-disable MD058 -->
+Table 2: Bootstrap and lifecycle phase timings before and after removing the
+in-process harness.
 | Mode                        | Run | Wall (s) | Setup (ms)              | Start (ms) | Template (ms) | Clone (ms) | Drop DB (ms) | Stop/shutdown (ms) | Peak descendant RSS (KB) |
 | --------------------------- | --- | -------- | ----------------------- | ---------- | ------------- | ---------- | ------------ | ------------------ | ------------------------ |
 | Old in-process, warm cache  | 1   | 3.301    | 2722.109                | 108.432    | 138.805       | 70.411     | 29.119       | 101.568            | 95212                    |
@@ -284,6 +294,7 @@ comparison relies on repeated runs and phase timings as well as totals.
 | New worker path, warm cache | 2   | 1.624    | 650 (start total 1080)  | 115        | 178.406       | 80.276     | 31.391       | 169.422            | 91352                    |
 | Old in-process, cold cache  | 1   | 2.566    | 2039.042                | 109.329    | 138.459       | 66.030     | 30.842       | 101.550            | 95480                    |
 | New worker path, cold cache | 1   | 2.824    | 1964 (start total 2361) | 115        | 162.742       | 69.780     | 31.014       | 159.144            | 92656                    |
+<!-- markdownlint-enable MD058 -->
 
 Additional observations from the raw runs:
 
@@ -414,7 +425,7 @@ All local commit gates were run sequentially from the migrated worktree on the
 same host and host toolchain:
 
 - `make fmt` and `make check-fmt` pass (Rust formatting and `mdtablefix`).
-- `make lint` exits 0. It runs `make interrogate` (183 definitions, 100%
+- `make lint` exits 0. It runs `make interrogate` (184 definitions, 100%
   documented), `make test-workflow-contracts` (39 passed, including the new
   `pgtestkit_tools_test.py` cases), `make yamllint`, `make actionlint`,
   `cargo doc --no-deps`,
@@ -626,8 +637,9 @@ that are not visible from the primary API signatures:
 - Removing the serial test group exposed a timing-dependent assertion in
   `concurrent_execute_turn_creates_single_active_session`: a second call that
   arrived after activation could legitimately reuse the active session instead
-  of conflict. The test now uses a small paused-runtime barrier so the
-  reservation conflict is deterministic under parallel execution.
+  of conflict. The test now uses a small paused-runtime barrier with a bounded
+  wait and early task-completion check so the reservation conflict is
+  deterministic and a first-call failure is reported promptly.
 - No new upstream abstractions or speculative local APIs were added: the only
   local abstractions are the shared blocking seam and the guard wrapper, each
   documented against an open upstream issue.

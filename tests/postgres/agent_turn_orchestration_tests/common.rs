@@ -8,7 +8,8 @@ use corbusier::agent_backend::{
         memory::{InMemoryAgentRuntime, InMemoryToolRouter},
         postgres::{BackendPgPool, PostgresBackendRegistry, PostgresTurnSessionRepository},
     },
-    domain::BackendId,
+    domain::{BackendId, TurnExecutionResult, TurnSession, TurnSessionStatus},
+    ports::AgentRuntimePort,
     services::{
         AgentTurnOrchestratorConfig, AgentTurnOrchestratorPorts, AgentTurnOrchestratorService,
         BackendRegistryService, RegisterBackendRequest,
@@ -140,6 +141,142 @@ pub fn other_tenant_context(ctx: &RequestContext) -> RequestContext {
         ctx.user_id(),
         ctx.session_id(),
     )
+}
+
+/// Builds an orchestrator service that uses the supplied runtime.
+///
+/// # Parameters
+///
+/// - `context`: The shared orchestration test context.
+/// - `runtime`: The runtime the orchestrator should exercise.
+///
+/// # Returns
+///
+/// An orchestrator service wired to the context's repositories and clock.
+///
+/// # Errors
+///
+/// Returns an error if the fixed test session TTL is rejected.
+pub fn orchestrator_with_runtime<RT>(
+    context: &OrchestrationContext,
+    runtime: Arc<RT>,
+) -> Result<
+    AgentTurnOrchestratorService<
+        PostgresBackendRegistry,
+        PostgresTurnSessionRepository,
+        RT,
+        InMemoryToolRouter,
+        DefaultClock,
+    >,
+    BoxError,
+>
+where
+    RT: AgentRuntimePort,
+{
+    let config = AgentTurnOrchestratorConfig::new(Duration::minutes(5))
+        .map_err(|err| Box::new(err) as BoxError)?;
+    Ok(AgentTurnOrchestratorService::with_config(
+        AgentTurnOrchestratorPorts {
+            backend_registry: context.backend_registry.clone(),
+            turn_sessions: context.session_repository.clone(),
+            runtime,
+            tool_router: context.router.clone(),
+            clock: context.clock.clone(),
+        },
+        config,
+    ))
+}
+
+/// Queues turn results for the in-memory runtime to return in order.
+///
+/// # Parameters
+///
+/// - `context`: The shared orchestration test context.
+/// - `responses`: The assistant response strings to queue.
+///
+/// # Returns
+///
+/// `Ok(())` once every response is queued.
+///
+/// # Errors
+///
+/// Returns an error if the runtime rejects a queued response.
+pub fn queue_turn_responses(
+    context: &OrchestrationContext,
+    responses: &[&str],
+) -> Result<(), BoxError> {
+    responses.iter().try_for_each(|response| {
+        context
+            .runtime
+            .queue_turn_result(TurnExecutionResult::new(*response, Vec::new()))
+            .map_err(|err| Box::new(err) as BoxError)
+    })
+}
+
+/// Returns the active sessions for a backend and conversation slot.
+///
+/// # Parameters
+///
+/// - `context`: The shared orchestration test context.
+/// - `backend_id`: The backend slot to match.
+/// - `conversation_id`: The conversation slot to match.
+///
+/// # Returns
+///
+/// The active sessions matching the slot.
+///
+/// # Errors
+///
+/// Returns an error if the session repository cannot be queried.
+pub fn active_sessions_for_slot(
+    context: &OrchestrationContext,
+    backend_id: BackendId,
+    conversation_id: Uuid,
+) -> Result<Vec<TurnSession>, BoxError> {
+    Ok(context
+        .session_repository
+        .all_sessions()
+        .map_err(|err| Box::new(err) as BoxError)?
+        .into_iter()
+        .filter(|session| {
+            session.backend_id() == backend_id
+                && session.conversation_id() == conversation_id
+                && session.status() == TurnSessionStatus::Active
+        })
+        .collect())
+}
+
+/// Returns the only active session for a backend and conversation slot.
+///
+/// # Parameters
+///
+/// - `context`: The shared orchestration test context.
+/// - `backend_id`: The backend slot to match.
+/// - `conversation_id`: The conversation slot to match.
+///
+/// # Returns
+///
+/// The single active session matching the slot.
+///
+/// # Errors
+///
+/// Returns an error if the session repository cannot be queried or the slot
+/// does not contain exactly one active session.
+pub fn single_active_session(
+    context: &OrchestrationContext,
+    backend_id: BackendId,
+    conversation_id: Uuid,
+) -> Result<TurnSession, BoxError> {
+    let mut sessions = active_sessions_for_slot(context, backend_id, conversation_id)?;
+    let session_count = sessions.len();
+    if session_count != 1 {
+        return Err(Box::new(std::io::Error::other(format!(
+            "expected exactly one active session row for the slot, found {session_count}"
+        ))) as BoxError);
+    }
+    sessions
+        .pop()
+        .ok_or_else(|| Box::new(std::io::Error::other("expected one active session")) as BoxError)
 }
 
 #[fixture]

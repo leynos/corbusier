@@ -1,7 +1,7 @@
 # Configuration for cargo-nextest test runner.
 #
 # PostgreSQL integration tests use the pgtestkit shared cluster fixture. Each
-# cluster gets its own data directory, and pgtestkit's setup lock serialises only
+# cluster gets its own data directory, and pgtestkit's setup lock serializes only
 # installation, so the suite runs at the default parallelism. Cross-process
 # cluster sharing is tracked by upstream issue #517.
 

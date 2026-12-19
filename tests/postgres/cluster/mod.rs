@@ -3,7 +3,7 @@
 //! The embedded cluster is provided by the `pgtestkit` library's documented
 //! fixtures. Each test process starts one shared cluster handle, while
 //! `pgtestkit` gives every cluster its own data directory and setup lock, so
-//! tests do not serialise on a process-wide test group.
+//! tests do not serialize on a process-wide test group.
 //!
 //! The database and template helpers in `pgtestkit` 0.9.0 are blocking. Tests
 //! run inside a Tokio runtime, so they call those helpers through the shared
@@ -31,6 +31,14 @@ pub type PostgresCluster = &'static pgtestkit::ClusterHandle;
 /// internally, so calling these helpers directly from a Tokio worker thread
 /// panics. This wrapper is the single seam until upstream issue #515 ships
 /// async database and template helpers.
+///
+/// # Parameters
+///
+/// - `operation`: The blocking database operation to run on the blocking pool.
+///
+/// # Returns
+///
+/// The value returned by `operation`.
 ///
 /// # Errors
 ///
@@ -62,6 +70,10 @@ impl TemporaryDatabase {
     }
 
     /// Returns the database name.
+    ///
+    /// # Returns
+    ///
+    /// The name of the temporary database.
     #[must_use]
     pub fn name(&self) -> &str {
         self.inner
@@ -70,6 +82,10 @@ impl TemporaryDatabase {
     }
 
     /// Returns the database URL.
+    ///
+    /// # Returns
+    ///
+    /// The connection URL for the temporary database.
     #[must_use]
     pub fn url(&self) -> &str {
         self.inner
@@ -106,6 +122,16 @@ impl Drop for TemporaryDatabase {
 /// This is the async-test wrapper around `pgtestkit`'s blocking
 /// `temporary_database_from_template` method, tracked by upstream issue #515.
 ///
+/// # Parameters
+///
+/// - `cluster`: The shared cluster handle that owns the template.
+/// - `db_name`: The name of the temporary database to create.
+/// - `template`: The template database to clone.
+///
+/// # Returns
+///
+/// A guard that drops the temporary database when it goes out of scope.
+///
 /// # Errors
 ///
 /// Returns an error if the template does not exist, the database cannot be
@@ -130,6 +156,10 @@ pub async fn temporary_database_from_template(
 ///
 /// The synchronous `pgtestkit` constructor builds and owns a runtime, so it is
 /// called on a fresh scoped thread where no test runtime is active.
+///
+/// # Returns
+///
+/// A shared cluster handle for the test process.
 ///
 /// # Errors
 ///
