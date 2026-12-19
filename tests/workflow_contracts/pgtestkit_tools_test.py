@@ -27,7 +27,19 @@ COVERAGE_MAIN = ROOT / ".github" / "workflows" / "coverage-main.yml"
 CARGO_STUB = """#!/bin/sh
 set -eu
 if [ "$1" = "binstall" ]; then
-    dir="$(dirname "$0")"
+    root=""
+    previous=""
+    for argument in "$@"; do
+        if [ "$previous" = "--root" ]; then
+            root="$argument"
+        fi
+        previous="$argument"
+    done
+    if [ -z "$root" ]; then
+        root="${CARGO_HOME:?cargo binstall requires --root in this fixture}"
+    fi
+    dir="$root/bin"
+    mkdir -p "$dir"
     cat > "$dir/pgtestkit" <<'PGTESTKIT'
 #!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -69,8 +81,10 @@ def _write_executable(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
-def _fixture_project(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
-    """Create a minimal Makefile project with fake pgtestkit tools and cargo."""
+def _fixture_project(
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, dict[str, str]]:
+    """Create a minimal project with separate shadowing and install paths."""
     project = tmp_path / "project"
     project.mkdir()
     (project / "Makefile").write_text(_read(MAKEFILE), encoding="utf-8")
@@ -78,10 +92,13 @@ def _fixture_project(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         '[[package]]\nname = "pgtestkit"\nversion = "0.9.0"\n',
         encoding="utf-8",
     )
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    _write_executable(bin_dir / "cargo", CARGO_STUB)
-    _write_executable(bin_dir / "cargo-binstall", "#!/bin/sh\nexit 0\n")
+    shadow_dir = tmp_path / "shadow-bin"
+    shadow_dir.mkdir()
+    install_root = tmp_path / "install-root"
+    cargo_home = tmp_path / "cargo-home"
+    cargo_home.mkdir()
+    _write_executable(shadow_dir / "cargo", CARGO_STUB)
+    _write_executable(shadow_dir / "cargo-binstall", "#!/bin/sh\nexit 0\n")
     env = os.environ.copy()
     for key in (
         "GITHUB_TOKEN",
@@ -89,10 +106,14 @@ def _fixture_project(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         "MFLAGS",
         "MAKEFLAGS",
         "PG_EMBEDDED_WORKER",
+        "CARGO_INSTALL_ROOT",
+        "CARGO_HOME",
     ):
         env.pop(key, None)
-    env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
-    return project, bin_dir, env
+    env["CARGO_INSTALL_ROOT"] = str(install_root)
+    env["CARGO_HOME"] = str(cargo_home)
+    env["PATH"] = f"{shadow_dir}:{install_root / 'bin'}:/usr/bin:/bin"
+    return project, shadow_dir, install_root, env
 
 
 def _run_make(
@@ -163,7 +184,8 @@ def test_check_target_covers_version_and_sibling_worker() -> None:
 
 def test_prepare_target_installs_release_archive() -> None:
     """Source builds would make CI depend on a compiler and crates.io builds."""
-    recipe = _recipe(_read(MAKEFILE), "prepare-pg-worker")
+    makefile = _read(MAKEFILE)
+    recipe = _recipe(makefile, "prepare-pg-worker")
     assert "cargo binstall" in recipe, "prepare-pg-worker must use cargo binstall"
     assert "crate-meta-data,quick-install" in recipe, (
         "prepare-pg-worker must restrict binstall to prebuilt release strategies"
@@ -171,20 +193,31 @@ def test_prepare_target_installs_release_archive() -> None:
     assert "pgtestkit@$$expected" in recipe, (
         "prepare-pg-worker must install the Cargo.lock version"
     )
+    assert re.search(r"^PGTESTKIT_INSTALL_ROOT\s*\?=", makefile, re.MULTILINE), (
+        "the Makefile must resolve the cargo-binstall install root explicitly"
+    )
+    assert '--root "$$install_root"' in recipe, (
+        "prepare-pg-worker must install into the root it stamps"
+    )
 
 
 def test_prepare_writes_install_stamp_and_rejects_changed_sibling(
     tmp_path: Path,
 ) -> None:
     """A replaced worker in the same directory must fail the install check."""
-    project, bin_dir, env = _fixture_project(tmp_path)
+    project, shadow_dir, install_root, env = _fixture_project(tmp_path)
     prepared = _run_make(project, env, "prepare-pg-worker")
     assert prepared.returncode == 0, (
         f"prepare-pg-worker failed: {prepared.stdout}{prepared.stderr}"
     )
-    setup = bin_dir / "pgtestkit"
-    worker = bin_dir / "pg_worker"
-    stamp = bin_dir / ".pgtestkit-install"
+    install_bin = install_root / "bin"
+    setup = install_bin / "pgtestkit"
+    worker = install_bin / "pg_worker"
+    stamp = install_bin / ".pgtestkit-install"
+    assert not (shadow_dir / ".pgtestkit-install").exists(), (
+        "prepare-pg-worker stamped the shadowing PATH directory instead of "
+        "the cargo-binstall root"
+    )
     expected_stamp = (
         "version=0.9.0\n"
         f"pgtestkit_sha256={_sha256(setup)}\n"
@@ -218,11 +251,57 @@ def test_prepare_writes_install_stamp_and_rejects_changed_sibling(
     )
 
 
+def test_prepare_stamp_ignores_shadowing_path_pair(tmp_path: Path) -> None:
+    """A shadowing version-matching pair earlier on PATH must not be stamped."""
+    project, shadow_dir, install_root, env = _fixture_project(tmp_path)
+    _write_executable(
+        shadow_dir / "pgtestkit",
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n"
+        "    printf 'pgtestkit 0.9.0\\n'\n    exit 0\nfi\nexit 1\n",
+    )
+    _write_executable(
+        shadow_dir / "pg_worker", "#!/bin/sh\n# stale shadow worker\nexit 1\n"
+    )
+    prepared = _run_make(project, env, "prepare-pg-worker")
+    install_bin = install_root / "bin"
+    setup = install_bin / "pgtestkit"
+    worker = install_bin / "pg_worker"
+    stamp = install_bin / ".pgtestkit-install"
+    assert stamp.is_file(), (
+        "prepare-pg-worker must stamp the binaries in the install root; "
+        f"stdout={prepared.stdout} stderr={prepared.stderr}"
+    )
+    expected_stamp = (
+        "version=0.9.0\n"
+        f"pgtestkit_sha256={_sha256(setup)}\n"
+        f"pg_worker_sha256={_sha256(worker)}\n"
+    )
+    assert stamp.read_text(encoding="utf-8") == expected_stamp, (
+        "prepare-pg-worker must bind the stamp to the installed binaries"
+    )
+    assert not (shadow_dir / ".pgtestkit-install").exists(), (
+        "prepare-pg-worker must not stamp the shadowing PATH binaries"
+    )
+    assert prepared.returncode != 0, (
+        "prepare-pg-worker must fail while PATH selects the shadowing pair"
+    )
+    assert "pgtestkit install metadata missing" in prepared.stderr, (
+        f"the check must explain the shadowed install metadata: {prepared.stderr}"
+    )
+    (shadow_dir / "pgtestkit").unlink()
+    (shadow_dir / "pg_worker").unlink()
+    checked = _run_make(project, env, "check-pgtestkit-tools")
+    assert checked.returncode == 0, (
+        f"check-pgtestkit-tools rejected the unshadowed install: "
+        f"{checked.stdout}{checked.stderr}"
+    )
+
+
 def test_test_target_binds_verified_worker_past_stale_local_worker(
     tmp_path: Path,
 ) -> None:
     """A stale target/debug/pg_worker must not win over the verified PATH worker."""
-    project, bin_dir, env = _fixture_project(tmp_path)
+    project, _shadow_dir, install_root, env = _fixture_project(tmp_path)
     prepared = _run_make(project, env, "prepare-pg-worker")
     assert prepared.returncode == 0, (
         f"prepare-pg-worker failed: {prepared.stdout}{prepared.stderr}"
@@ -239,7 +318,7 @@ def test_test_target_binds_verified_worker_past_stale_local_worker(
     assert stale_worker.is_file(), "the stale local worker precondition is missing"
     assert capture.is_file(), "the cargo stub did not record a selected worker"
     selected = capture.read_text(encoding="utf-8").strip()
-    verified = str((bin_dir / "pg_worker").resolve())
+    verified = str((install_root / "bin" / "pg_worker").resolve())
     assert selected == verified, (
         f"make test selected {selected!r} instead of the verified worker "
         f"{verified!r}"

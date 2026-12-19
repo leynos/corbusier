@@ -507,10 +507,14 @@ rely on the guard's single `Drop`.
 Worker and library versions are checked from `Cargo.lock` rather than assumed:
 
 - `make prepare-pg-worker` installs the pinned release archive with
-  `cargo binstall --strategies crate-meta-data,quick-install pgtestkit@<version>`,
-  which places both `pgtestkit` and the matching `pg_worker` in the Cargo bin
-  directory. It then writes `.pgtestkit-install` beside them with the locked
-  version and the SHA-256 digest of each binary. Because `pg_worker` has no
+  `cargo binstall --strategies crate-meta-data,quick-install pgtestkit@<version>`
+  into an explicit install root (`PGTESTKIT_INSTALL_ROOT`, resolved from
+  `CARGO_INSTALL_ROOT`, then `CARGO_HOME`, then `~/.cargo`), which places both
+  `pgtestkit` and the matching `pg_worker` in that root's `bin` directory. It
+  writes `.pgtestkit-install` beside those installed binaries with the locked
+  version and the SHA-256 digest of each binary, then runs the check again. The
+  stamp is therefore bound to what binstall installed, not to whichever pair an
+  earlier `PATH` directory happens to shadow. Because `pg_worker` has no
   version query in 0.9.0
   ([upstream #522](https://github.com/leynos/pg-embed-setup-unpriv/issues/522)),
   that stamp records that both files came from the same release install.

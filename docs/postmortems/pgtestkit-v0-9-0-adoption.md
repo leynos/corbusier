@@ -397,11 +397,17 @@ the repository's default profile and no serial test group.
   `PG_EMBEDDED_WORKER` path, so a stale `target/debug/pg_worker` beside the
   test executable cannot shadow the verified `PATH` worker; the workflow
   contract test models pgtestkit's lookup order with a stale local worker and a
-  valid `PATH` worker. `make prepare-pg-worker` writes `.pgtestkit-install`
-  with the locked version and SHA-256 digests of both binaries; replacing
-  `pg_worker` in the same directory makes `make check-pgtestkit-tools` exit 2
-  with the metadata-mismatch message, and the next `make prepare-pg-worker`
-  reinstalls the release pair and rewrites the stamp.
+  valid `PATH` worker. `make prepare-pg-worker` installs through an explicit
+  `cargo binstall --root` and writes `.pgtestkit-install` beside those
+  installed binaries with the locked version and SHA-256 digests of both.
+  Replacing `pg_worker` in the same directory makes
+  `make check-pgtestkit-tools` exit 2 with the metadata-mismatch message, and
+  the next `make prepare-pg-worker` reinstalls the release pair and rewrites
+  the stamp. A separate fixture puts a fake `pgtestkit 0.9.0` and stale sibling
+  in an earlier `PATH` directory while binstall installs into another root;
+  `make prepare-pg-worker` stamps only the install-root pair, fails because
+  `PATH` still selects the shadowing pair, and passes once that shadowing pair
+  is removed.
 - **Shutdown and cleanup:** Repeated local runs, including the full 112-test
   parallel suite and the fresh-root test, left no `postgres` processes and no
   cluster data directories. Exited processes leave their per-cluster `.lock` and

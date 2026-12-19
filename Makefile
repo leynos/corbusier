@@ -74,6 +74,10 @@ PGTESTKIT_VERSION := $(shell awk '$$0 == "name = \"pgtestkit\"" { found = 1; nex
 # binaries in a stamp beside them. check-pgtestkit-tools rejects a sibling
 # that no longer matches that release install.
 PGTESTKIT_STAMP_NAME := .pgtestkit-install
+# cargo-binstall defaults its root to CARGO_INSTALL_ROOT, then CARGO_HOME, then
+# ~/.cargo. Resolve the same root explicitly so the stamp records the binaries
+# binstall actually installed rather than a pair earlier on PATH that shadows it.
+PGTESTKIT_INSTALL_ROOT ?= $(if $(CARGO_INSTALL_ROOT),$(CARGO_INSTALL_ROOT),$(if $(CARGO_HOME),$(CARGO_HOME),$(HOME)/.cargo))
 PGTESTKIT_WORKER_SELECTED := $(if $(strip $(PG_EMBEDDED_WORKER)),$(strip $(PG_EMBEDDED_WORKER)),$(shell command -v pg_worker 2>/dev/null || true))
 # pgtestkit resolves CARGO_BIN_EXE_pg_worker and a target/debug/pg_worker beside
 # the test executable when PG_EMBEDDED_WORKER is unset. Passing the verified
@@ -167,32 +171,31 @@ prepare-pg-worker: ## Install the pinned pgtestkit release with its matching pg_
 			echo "cargo-binstall is required to install pgtestkit $$expected" >&2; \
 			exit 1; \
 		fi; \
-		cargo binstall --no-confirm --force \
+		install_root="$(PGTESTKIT_INSTALL_ROOT)"; \
+		if [ -d "$$install_root" ]; then \
+			install_root="$$(cd "$$install_root" && pwd -P)"; \
+		else \
+			mkdir -p "$$install_root"; \
+			install_root="$$(cd "$$install_root" && pwd -P)"; \
+		fi; \
+		cargo binstall --no-confirm --force --root "$$install_root" \
 			--strategies crate-meta-data,quick-install "pgtestkit@$$expected"; \
-		setup="$$(command -v pgtestkit 2>/dev/null || true)"; \
-		if [ -z "$$setup" ]; then \
-			echo "pgtestkit not found on PATH after install; add the Cargo bin directory to PATH" >&2; \
+		setup="$$install_root/bin/pgtestkit"; \
+		worker="$$install_root/bin/pg_worker"; \
+		if [ ! -x "$$setup" ]; then \
+			echo "pgtestkit was not installed at $$setup; check the cargo-binstall install root" >&2; \
 			exit 1; \
 		fi; \
 		actual="$$("$$setup" --version 2>/dev/null || true)"; \
 		if [ "$$actual" != "pgtestkit $$expected" ]; then \
-			echo "installed pgtestkit does not report pgtestkit $$expected (found '$$actual')" >&2; \
+			echo "installed pgtestkit at $$setup does not report pgtestkit $$expected (found '$$actual')" >&2; \
 			exit 1; \
 		fi; \
-		worker="$${PG_EMBEDDED_WORKER:-}"; \
-		if [ -z "$$worker" ]; then \
-			worker="$$(command -v pg_worker 2>/dev/null || true)"; \
-		fi; \
-		if [ -z "$$worker" ]; then \
-			echo "pg_worker not found after install; check the pgtestkit release archive" >&2; \
+		if [ ! -x "$$worker" ]; then \
+			echo "pg_worker was not installed at $$worker; check the pgtestkit release archive" >&2; \
 			exit 1; \
 		fi; \
-		worker_dir="$$(cd "$$(dirname "$$worker")" 2>/dev/null && pwd -P || true)"; \
-		setup_dir="$$(cd "$$(dirname "$$setup")" 2>/dev/null && pwd -P || true)"; \
-		if [ "$$worker_dir" != "$$setup_dir" ] || [ "$$(basename "$$worker")" != "pg_worker" ] || [ ! -x "$$worker" ]; then \
-			echo "pg_worker resolves to $$worker, not beside $$setup; set PG_EMBEDDED_WORKER to $$setup_dir/pg_worker or remove the stale worker from PATH" >&2; \
-			exit 1; \
-		fi; \
+		setup_dir="$$(cd "$$install_root/bin" && pwd -P)"; \
 		hash_file() { \
 			if command -v sha256sum >/dev/null 2>&1; then \
 				sha256sum "$$1" | awk '{print $$1}'; \
