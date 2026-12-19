@@ -477,10 +477,10 @@ All local commit gates were run sequentially from the migrated worktree on the
 same host and host toolchain:
 
 - `make fmt` and `make check-fmt` pass (Rust formatting and `mdtablefix`).
-- `make lint` exits 0. It runs `make interrogate` (190 definitions, 100%
-  documented), `make test-workflow-contracts` (41 passed, including the new
-  `pgtestkit_tools_test.py` cases), `make yamllint`, `make actionlint`,
-  `cargo doc --no-deps`,
+- `make lint` exits 0. It runs `make interrogate` (191 definitions, 100%
+  documented), `make test-workflow-contracts` (42 passed, including the
+  `pgtestkit_tools_test.py` cases and the separate shadowing/install-root
+  fixture), `make yamllint`, `make actionlint`, `cargo doc --no-deps`,
   `cargo clippy --all-targets --all-features -- -D warnings`,
   `whitaker --all -- --all-targets --all-features`, and `make spelling` (the
   generated `typos.toml` was unchanged).
@@ -488,10 +488,10 @@ same host and host toolchain:
 - `make test` exits 0 with the default `TEST_FLAGS`
   (`--all-targets --all-features`) and the warm binary cache: 1132 tests across
   23 binaries, 1132 passed, 0 failed, 1 skipped (a pre-existing `#[ignore]`
-  test in `src/message/tests/models_tests.rs`), 21.945 s wall time after the
-  repaired target directory was rebuilt from scratch; the `make test` command
-  exported the verified `PG_EMBEDDED_WORKER` path. The 112 `postgres` tests
-  that actually connected to `PostgreSQL` are the suite recorded above.
+  test in `src/message/tests/models_tests.rs`), 16.900 s wall time on the
+  repaired target directory; the `make test` command exported the verified
+  `PG_EMBEDDED_WORKER` path. The 112 `postgres` tests that actually connected to
+  `PostgreSQL` are the suite recorded above.
 - After the full run no `postgres` process remained; `/var/tmp/pg-embed-1000`
   contained only the shared install tree and per-process `.lock` and `.pgpass`
   files for exited processes, with no cluster data directories.
