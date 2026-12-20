@@ -72,8 +72,10 @@ PGTESTKIT_VERSION := $(shell awk '$$0 == "name = \"pgtestkit\"" { found = 1; nex
 # pgtestkit 0.9.0's pg_worker has no version query (upstream issue #522), so
 # prepare-pg-worker records the locked version and the digests of both
 # binaries in a stamp beside them. check-pgtestkit-tools rejects a sibling
-# that no longer matches that release install.
+# that no longer matches that release install. Format 2 invalidates legacy
+# stamps that an earlier recipe could have written from a shadowing PATH pair.
 PGTESTKIT_STAMP_NAME := .pgtestkit-install
+PGTESTKIT_STAMP_FORMAT := 2
 # cargo-binstall defaults its root to CARGO_INSTALL_ROOT, then CARGO_HOME, then
 # ~/.cargo. Resolve the same root explicitly so the stamp records the binaries
 # binstall actually installed rather than a pair earlier on PATH that shadows it.
@@ -139,6 +141,10 @@ check-pgtestkit-tools: ## Verify pgtestkit and its sibling pg_worker match Cargo
 	stamp="$$setup_dir/$(PGTESTKIT_STAMP_NAME)"; \
 	if [ ! -f "$$stamp" ]; then \
 		echo "pgtestkit install metadata missing at $$stamp; run: make prepare-pg-worker" >&2; \
+		exit 1; \
+	fi; \
+	if ! grep -qx "format=$(PGTESTKIT_STAMP_FORMAT)" "$$stamp"; then \
+		echo "pgtestkit install metadata at $$stamp has an unsupported format; run: make prepare-pg-worker" >&2; \
 		exit 1; \
 	fi; \
 	hash_file() { \
@@ -207,8 +213,8 @@ prepare-pg-worker: ## Install the pinned pgtestkit release with its matching pg_
 		worker_sha="$$(hash_file "$$worker")"; \
 		stamp="$$setup_dir/$(PGTESTKIT_STAMP_NAME)"; \
 		tmp_stamp="$$stamp.tmp"; \
-		printf 'version=%s\npgtestkit_sha256=%s\npg_worker_sha256=%s\n' \
-			"$$expected" "$$setup_sha" "$$worker_sha" > "$$tmp_stamp"; \
+		printf 'format=%s\nversion=%s\npgtestkit_sha256=%s\npg_worker_sha256=%s\n' \
+			"$(PGTESTKIT_STAMP_FORMAT)" "$$expected" "$$setup_sha" "$$worker_sha" > "$$tmp_stamp"; \
 		mv "$$tmp_stamp" "$$stamp"; \
 		$(MAKE) --no-print-directory check-pgtestkit-tools; \
 	fi

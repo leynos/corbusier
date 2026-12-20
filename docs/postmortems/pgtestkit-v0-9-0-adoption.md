@@ -245,9 +245,10 @@ behaviour. The changes were:
   `PG_BINARY_CACHE_DIR`.
 - CI now installs the release archive through `make prepare-pg-worker` instead
   of building a worker from source, caches `pgtestkit`, `pg_worker`, and their
-  `.pgtestkit-install` stamp together with `~/.cache/pg-embedded/binaries`, runs
-  `make warm-postgres` before coverage, installs `libpq-dev` for Diesel's
-  system `libpq` link, installs the runtime preflight packages, and runs
+  `.pgtestkit-install` stamp together with `~/.cache/pg-embedded/binaries`
+  under a `pgtestkit-v2-...` key so a repaired stamp can be saved, runs
+  `make warm-postgres` before coverage, installs `libpq-dev` for Diesel's system
+  `libpq` link, installs the runtime preflight packages, and runs
   `coverage-main.yml` on `ubuntu-24.04` because `ubuntu-latest` (26.04) lacks
   `libxml2.so.2`.
 
@@ -399,15 +400,18 @@ the repository's default profile and no serial test group.
   contract test models pgtestkit's lookup order with a stale local worker and a
   valid `PATH` worker. `make prepare-pg-worker` installs through an explicit
   `cargo binstall --root` and writes `.pgtestkit-install` beside those
-  installed binaries with the locked version and SHA-256 digests of both.
-  Replacing `pg_worker` in the same directory makes
+  installed binaries with format version `2`, the locked version, and SHA-256
+  digests of both. Replacing `pg_worker` in the same directory makes
   `make check-pgtestkit-tools` exit 2 with the metadata-mismatch message, and
   the next `make prepare-pg-worker` reinstalls the release pair and rewrites
   the stamp. A separate fixture puts a fake `pgtestkit 0.9.0` and stale sibling
   in an earlier `PATH` directory while binstall installs into another root;
   `make prepare-pg-worker` stamps only the install-root pair, fails because
   `PATH` still selects the shadowing pair, and passes once that shadowing pair
-  is removed.
+  is removed. Another fixture places a matching pre-format legacy stamp beside
+  that shadowing pair: `make check-pgtestkit-tools` rejects the missing format
+  marker, `make prepare-pg-worker` installs and stamps the root pair instead of
+  skipping, and the check passes after the shadowing pair is removed.
 - **Shutdown and cleanup:** Repeated local runs, including the full 112-test
   parallel suite and the fresh-root test, left no `postgres` processes and no
   cluster data directories. Exited processes leave their per-cluster `.lock` and
@@ -477,10 +481,11 @@ All local commit gates were run sequentially from the migrated worktree on the
 same host and host toolchain:
 
 - `make fmt` and `make check-fmt` pass (Rust formatting and `mdtablefix`).
-- `make lint` exits 0. It runs `make interrogate` (191 definitions, 100%
-  documented), `make test-workflow-contracts` (42 passed, including the
-  `pgtestkit_tools_test.py` cases and the separate shadowing/install-root
-  fixture), `make yamllint`, `make actionlint`, `cargo doc --no-deps`,
+- `make lint` exits 0. It runs `make interrogate` (196 definitions, 100%
+  documented), `make test-workflow-contracts` (43 passed, including the
+  `pgtestkit_tools_test.py` cases, the separate shadowing/install-root fixture,
+  and the legacy-stamp rejection case), `make yamllint`, `make actionlint`,
+  `cargo doc --no-deps`,
   `cargo clippy --all-targets --all-features -- -D warnings`,
   `whitaker --all -- --all-targets --all-features`, and `make spelling` (the
   generated `typos.toml` was unchanged).
@@ -488,7 +493,7 @@ same host and host toolchain:
 - `make test` exits 0 with the default `TEST_FLAGS`
   (`--all-targets --all-features`) and the warm binary cache: 1132 tests across
   23 binaries, 1132 passed, 0 failed, 1 skipped (a pre-existing `#[ignore]`
-  test in `src/message/tests/models_tests.rs`), 16.900 s wall time on the
+  test in `src/message/tests/models_tests.rs`), 23.191 s wall time on the
   repaired target directory; the `make test` command exported the verified
   `PG_EMBEDDED_WORKER` path. The 112 `postgres` tests that actually connected to
   `PostgreSQL` are the suite recorded above.
@@ -680,10 +685,10 @@ that are not visible from the primary API signatures:
   [#542](https://github.com/leynos/pg-embed-setup-unpriv/issues/542).
 - Because `pg_worker --version` fails in v0.9.0 (#522), version alignment uses
   the setup binary's version, sibling co-location and executable checks, and a
-  `.pgtestkit-install` stamp recording the locked version and SHA-256 digests
-  of both binaries after the release install. `make test` also exports the
-  verified worker path as `PG_EMBEDDED_WORKER`, because with that override
-  unset the library resolves `CARGO_BIN_EXE_pg_worker` or a stale
+  format-`2` `.pgtestkit-install` stamp recording the locked version and
+  SHA-256 digests of both binaries after the release install. `make test` also
+  exports the verified worker path as `PG_EMBEDDED_WORKER`, because with that
+  override unset the library resolves `CARGO_BIN_EXE_pg_worker` or a stale
   `target/debug/pg_worker` beside the test executable instead of the verified
   worker on `PATH`.
 - Removing `pg-embed-setup-unpriv` removed its bundled `pq-sys` link path for

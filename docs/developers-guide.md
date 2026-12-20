@@ -511,23 +511,27 @@ Worker and library versions are checked from `Cargo.lock` rather than assumed:
   into an explicit install root (`PGTESTKIT_INSTALL_ROOT`, resolved from
   `CARGO_INSTALL_ROOT`, then `CARGO_HOME`, then `~/.cargo`), which places both
   `pgtestkit` and the matching `pg_worker` in that root's `bin` directory. It
-  writes `.pgtestkit-install` beside those installed binaries with the locked
-  version and the SHA-256 digest of each binary, then runs the check again. The
-  stamp is therefore bound to what binstall installed, not to whichever pair an
-  earlier `PATH` directory happens to shadow. Because `pg_worker` has no
-  version query in 0.9.0
+  writes `.pgtestkit-install` beside those installed binaries with format
+  version `2`, the locked version, and the SHA-256 digest of each binary, then
+  runs the check again. The stamp is therefore bound to what binstall
+  installed, not to whichever pair an earlier `PATH` directory happens to
+  shadow. Because `pg_worker` has no version query in 0.9.0
   ([upstream #522](https://github.com/leynos/pg-embed-setup-unpriv/issues/522)),
   that stamp records that both files came from the same release install.
-- `make check-pgtestkit-tools` verifies that `pgtestkit --version` matches the
-  locked version, that the selected `pg_worker` is an executable sibling of
-  `pgtestkit` (from `PG_EMBEDDED_WORKER` or `PATH`), and that both binaries
-  still match the digests in `.pgtestkit-install`.
+- `make check-pgtestkit-tools` verifies that `.pgtestkit-install` declares stamp
+  format `2`, that `pgtestkit --version` matches the locked version, that the
+  selected `pg_worker` is an executable sibling of `pgtestkit` (from
+  `PG_EMBEDDED_WORKER` or `PATH`), and that both binaries still match the
+  digests in the stamp. Format `2` rejects legacy stamps that an earlier recipe
+  could have written from a shadowing `PATH` pair, so `make prepare-pg-worker`
+  reinstalls instead of trusting them.
 - `make test` depends on `check-pgtestkit-tools` and passes the resolved
   worker path to the test process through `PG_EMBEDDED_WORKER`. This stops the
   library's lookup from preferring a stale `target/debug/pg_worker` beside the
   test executable over the verified worker. CI caches the binaries, the install
-  stamp, and the PostgreSQL binary cache, runs both make targets before
-  coverage, and never builds a worker from source.
+  stamp, and the PostgreSQL binary cache under a `pgtestkit-v2-...` key so a
+  repaired stamp can be saved, runs both make targets before coverage, and
+  never builds a worker from source.
 
 The embedded PostgreSQL installation is warmed through `PG_BINARY_CACHE_DIR`
 with `make warm-postgres`, which runs the `pgtestkit` setup binary against a
