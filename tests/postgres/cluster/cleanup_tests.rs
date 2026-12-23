@@ -178,6 +178,10 @@ async fn cancelled_creation_removes_completed_database(
     ready_rx
         .await
         .expect("blocking creation should finish before cancellation");
+    assert!(
+        database_exists(cluster, &db_name).await?,
+        "blocking creation should have created the database before cancellation"
+    );
     task.abort();
     let outcome = task.await;
     assert!(
