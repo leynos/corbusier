@@ -2,10 +2,10 @@
 
 These tests cover the failure branches that protect the local worker setup:
 the combined prepare-and-test goal must resolve the newly installed worker,
-the fixture must pin its install and cargo paths, warm-up must expose a
-traversable temporary parent and reject an empty binary cache, and the tool
-check must reject a worker outside the setup directory, a version mismatch, or
-a non-executable worker.
+the fixture must isolate its install and cargo paths from inherited values,
+warm-up must expose a traversable temporary parent and reject an empty binary
+cache, and the tool check must reject a worker outside the setup directory, a
+version mismatch, or a non-executable worker.
 """
 
 from __future__ import annotations
@@ -20,14 +20,41 @@ from pgtestkit_fixture import (
 )
 
 
-def test_fixture_pins_install_root_and_cargo_overrides(tmp_path: Path) -> None:
-    """An inherited export must not redirect fixture installs or bypass the stub."""
-    _project, shadow_dir, install_root, env = fixture_project(tmp_path)
-    assert env["PGTESTKIT_INSTALL_ROOT"] == str(install_root), (
-        "the fixture must pin PGTESTKIT_INSTALL_ROOT to its install root"
+def test_fixture_isolates_inherited_install_root_and_cargo(
+    tmp_path: Path,
+) -> None:
+    """Inherited exports must not redirect fixture installs or bypass the stub."""
+    inherited_root = tmp_path / "inherited-install-root"
+    inherited_cargo = tmp_path / "inherited-cargo"
+    write_executable(inherited_cargo, "#!/bin/sh\nexit 1\n")
+    project, _shadow_dir, install_root, env = fixture_project(
+        tmp_path,
+        inherited={
+            "PGTESTKIT_INSTALL_ROOT": str(inherited_root),
+            "CARGO": str(inherited_cargo),
+        },
     )
-    assert env["CARGO"] == str(shadow_dir / "cargo"), (
-        "the fixture must pin CARGO to its fake cargo stub"
+    prepared = run_make(project, env, "prepare-pg-worker")
+    assert prepared.returncode == 0, (
+        "prepare-pg-worker failed with inherited paths: "
+        f"{prepared.stdout}{prepared.stderr}"
+    )
+    stamp = install_root / "bin" / ".pgtestkit-install"
+    assert stamp.is_file(), (
+        "the fixture must install pgtestkit into its own install root"
+    )
+    assert not inherited_root.exists(), (
+        "prepare-pg-worker must not write into the inherited install root"
+    )
+    capture = tmp_path / "captured-worker"
+    env["PGTESTKIT_TEST_CAPTURE"] = str(capture)
+    tested = run_make(project, env, "test")
+    assert tested.returncode == 0, (
+        "make test failed with inherited CARGO set: "
+        f"{tested.stdout}{tested.stderr}"
+    )
+    assert capture.is_file(), (
+        "make test must run the fixture cargo stub, not the inherited CARGO"
     )
 
 

@@ -19,6 +19,9 @@ PGTESTKIT_VERSION = "0.9.1"
 CARGO_STUB = """#!/bin/sh
 set -eu
 if [ "$1" = "binstall" ]; then
+    if [ -n "${PGTESTKIT_BINSTALL_ARGS:-}" ]; then
+        printf '%s\\n' "$@" > "$PGTESTKIT_BINSTALL_ARGS"
+    fi
     root=""
     previous=""
     for argument in "$@"; do
@@ -96,8 +99,14 @@ def stamp_text(format_version: str | None, setup: Path, worker: Path) -> str:
 
 def fixture_project(
     tmp_path: Path,
+    inherited: dict[str, str] | None = None,
 ) -> tuple[Path, Path, Path, dict[str, str]]:
-    """Create a minimal project with separate shadowing and install paths."""
+    """Create a minimal project with separate shadowing and install paths.
+
+    ``inherited`` seeds the copied environment before the fixture strips and
+    pins its own variables, so tests can simulate hostile inherited exports
+    without mutating the process environment.
+    """
     project = tmp_path / "project"
     project.mkdir()
     (project / "Makefile").write_text(read_text(MAKEFILE), encoding="utf-8")
@@ -113,6 +122,8 @@ def fixture_project(
     write_executable(shadow_dir / "cargo", CARGO_STUB)
     write_executable(shadow_dir / "cargo-binstall", "#!/bin/sh\nexit 0\n")
     env = os.environ.copy()
+    if inherited:
+        env.update(inherited)
     for key in (
         "GITHUB_TOKEN",
         "GH_TOKEN",
@@ -125,6 +136,7 @@ def fixture_project(
         "PGTESTKIT_INSTALL_ROOT",
         "PG_BINARY_CACHE_DIR",
         "PGTESTKIT_TEST_CAPTURE",
+        "PGTESTKIT_BINSTALL_ARGS",
     ):
         env.pop(key, None)
     env["CARGO"] = str(shadow_dir / "cargo")

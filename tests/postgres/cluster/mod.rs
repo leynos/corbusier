@@ -13,6 +13,10 @@
 //! tracked by [upstream issue #515](https://github.com/leynos/pg-embed-setup-unpriv/issues/515),
 //! which proposes async database helpers and an async drop path.
 #[cfg(test)]
+mod bootstrap_tests;
+#[cfg(test)]
+mod cleanup_tests;
+#[cfg(test)]
 mod timezone_tests;
 
 use pgtestkit::fixtures::shared_cluster_handle;
@@ -78,14 +82,25 @@ struct CleanupWorker {
 impl CleanupWorker {
     /// Starts the cleanup thread before any database exists to hand to it.
     fn spawn() -> io::Result<Self> {
+        Self::spawn_with(|task| {
+            std::thread::Builder::new()
+                .name("pgtestkit-temp-db-drop".to_owned())
+                .spawn(task)
+        })
+    }
+
+    /// Starts a cleanup worker through an injected thread spawner.
+    fn spawn_with<F>(spawn_thread: F) -> io::Result<Self>
+    where
+        F: FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>,
+    {
         let (sender, receiver) = mpsc::channel();
-        let handle = std::thread::Builder::new()
-            .name("pgtestkit-temp-db-drop".to_owned())
-            .spawn(move || {
-                if let Ok(inner) = receiver.recv() {
-                    drop_temporary_database(inner);
-                }
-            })?;
+        let task: Box<dyn FnOnce() + Send> = Box::new(move || {
+            if let Ok(inner) = receiver.recv() {
+                drop_temporary_database(inner);
+            }
+        });
+        let handle = spawn_thread(task)?;
         Ok(Self {
             sender,
             handle: Some(handle),
@@ -93,8 +108,8 @@ impl CleanupWorker {
     }
 }
 
-/// Drops a temporary database on the cleanup thread and reports a panic.
-fn drop_temporary_database(inner: pgtestkit::TemporaryDatabase) {
+/// Drops a value on the cleanup thread and reports a panic.
+fn drop_temporary_database<T>(inner: T) {
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(inner)));
     if dropped.is_err() {
         tracing::warn!("temporary database cleanup thread panicked");
@@ -179,7 +194,19 @@ pub async fn temporary_database_from_template(
     db_name: &str,
     template: &str,
 ) -> Result<TemporaryDatabase, BoxError> {
-    let cleanup = CleanupWorker::spawn().map_err(|err| Box::new(err) as BoxError)?;
+    temporary_database_from_template_with(cluster, db_name, template, CleanupWorker::spawn).await
+}
+
+async fn temporary_database_from_template_with<F>(
+    cluster: PostgresCluster,
+    db_name: &str,
+    template: &str,
+    spawn_cleanup: F,
+) -> Result<TemporaryDatabase, BoxError>
+where
+    F: FnOnce() -> io::Result<CleanupWorker>,
+{
+    let cleanup = spawn_cleanup().map_err(|err| Box::new(err) as BoxError)?;
     let owned_db_name = db_name.to_owned();
     let owned_template = template.to_owned();
     let inner = run_blocking(move || {
@@ -209,7 +236,15 @@ pub fn postgres_cluster() -> Result<PostgresCluster, BoxError> {
 }
 
 fn shared_cluster() -> Result<PostgresCluster, BoxError> {
-    let outcome = std::thread::scope(|scope| scope.spawn(shared_cluster_handle).join());
+    shared_cluster_from(shared_cluster_handle)
+}
+
+fn shared_cluster_from<F, E>(bootstrap: F) -> Result<PostgresCluster, BoxError>
+where
+    F: FnOnce() -> Result<PostgresCluster, E> + Send,
+    E: std::fmt::Display + Send,
+{
+    let outcome = std::thread::scope(|scope| scope.spawn(bootstrap).join());
     match outcome {
         Ok(Ok(handle)) => Ok(handle),
         Ok(Err(error)) => Err(skip_error(&error)),

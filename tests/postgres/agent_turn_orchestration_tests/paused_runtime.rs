@@ -166,13 +166,31 @@ pub async fn wait_for_session_creation<T, E>(
 where
     E: std::error::Error + Send + Sync + 'static,
 {
+    wait_for_session_creation_with_timeout(
+        entered_create_session,
+        release_create_session,
+        first_task,
+        ENTRY_TIMEOUT,
+    )
+    .await
+}
+
+async fn wait_for_session_creation_with_timeout<T, E>(
+    entered_create_session: &Notify,
+    release_create_session: &Notify,
+    first_task: &mut JoinHandle<Result<T, E>>,
+    timeout: Duration,
+) -> Result<(), BoxError>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
     let entered = tokio::select! {
         () = entered_create_session.notified() => true,
         joined = &mut *first_task => {
             release_create_session.notify_one();
             return Err(early_completion_error(joined));
         }
-        () = sleep(ENTRY_TIMEOUT) => false,
+        () = sleep(timeout) => false,
     };
     if !entered {
         release_create_session.notify_one();
@@ -197,5 +215,89 @@ where
         )),
         Ok(Err(error)) => Box::new(error),
         Err(error) => Box::new(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for the session-creation wait helper error branches.
+
+    use super::wait_for_session_creation_with_timeout;
+    use std::io;
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+    const RELEASE_TIMEOUT: Duration = Duration::from_millis(100);
+
+    #[tokio::test]
+    async fn early_success_returns_error_and_releases_barrier() {
+        let entered = Notify::new();
+        let release = Notify::new();
+        let mut task = tokio::spawn(async { Ok::<(), io::Error>(()) });
+        let error =
+            wait_for_session_creation_with_timeout(&entered, &release, &mut task, WAIT_TIMEOUT)
+                .await
+                .expect_err("early completion should return an error");
+        assert!(
+            error
+                .to_string()
+                .contains("completed before runtime session creation"),
+            "early success should explain that the first task completed: {error}"
+        );
+        let released = tokio::time::timeout(RELEASE_TIMEOUT, release.notified());
+        assert!(
+            released.await.is_ok(),
+            "early completion should release the paused runtime"
+        );
+    }
+
+    #[tokio::test]
+    async fn early_error_is_propagated_and_releases_barrier() {
+        let entered = Notify::new();
+        let release = Notify::new();
+        let mut task =
+            tokio::spawn(async { Err::<(), _>(io::Error::other("session creation failed")) });
+        let error =
+            wait_for_session_creation_with_timeout(&entered, &release, &mut task, WAIT_TIMEOUT)
+                .await
+                .expect_err("an early task error should return an error");
+        assert!(
+            error.to_string().contains("session creation failed"),
+            "early failure should preserve the task error: {error}"
+        );
+        let released = tokio::time::timeout(RELEASE_TIMEOUT, release.notified());
+        assert!(
+            released.await.is_ok(),
+            "an early task error should release the paused runtime"
+        );
+    }
+
+    #[tokio::test]
+    async fn timeout_releases_and_aborts_task() {
+        let entered = Notify::new();
+        let release = Notify::new();
+        let mut task = tokio::spawn(std::future::pending::<Result<(), io::Error>>());
+        let error = wait_for_session_creation_with_timeout(
+            &entered,
+            &release,
+            &mut task,
+            Duration::from_millis(20),
+        )
+        .await
+        .expect_err("timing out should return an error");
+        assert!(
+            error.to_string().contains("timed out waiting"),
+            "timeout should explain the missing session creation: {error}"
+        );
+        let released = tokio::time::timeout(RELEASE_TIMEOUT, release.notified());
+        assert!(
+            released.await.is_ok(),
+            "timeout should release the paused runtime"
+        );
+        assert!(
+            task.is_finished(),
+            "timeout should abort and await the first task"
+        );
     }
 }

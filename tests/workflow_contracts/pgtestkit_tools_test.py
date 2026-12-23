@@ -10,15 +10,13 @@ must populate the binary cache before tests run.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
 from pgtestkit_fixture import (
-    MAKEFILE,
+    PGTESTKIT_VERSION,
     fixture_project,
     read_text,
-    recipe,
     remove_shadow_pair,
     run_make,
     stamp_text,
@@ -26,6 +24,7 @@ from pgtestkit_fixture import (
     write_shadow_pair,
 )
 from workflow_loader import load_workflow
+from workflow_reading import jobs as workflow_jobs
 from workflow_reading import steps as workflow_steps
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,70 +32,62 @@ CI = ROOT / ".github" / "workflows" / "ci.yml"
 COVERAGE_MAIN = ROOT / ".github" / "workflows" / "coverage-main.yml"
 
 
-def test_pgtestkit_version_comes_from_cargo_lock() -> None:
+def test_pgtestkit_version_comes_from_cargo_lock(tmp_path: Path) -> None:
     """A hand-pinned worker version could drift from the library dependency."""
-    makefile = read_text(MAKEFILE)
-    assert re.search(
-        r"^PGTESTKIT_VERSION\s*:=\s*\$\(shell awk .*Cargo\.lock",
-        makefile,
-        re.MULTILINE,
-    ), "PGTESTKIT_VERSION must be read from Cargo.lock"
-
-
-def test_test_target_checks_pgtestkit_tools() -> None:
-    """Dropping the prerequisite would let a missing or stale worker run tests."""
-    makefile = read_text(MAKEFILE)
-    assert re.search(
-        r"^test:\s+check-pgtestkit-tools",
-        makefile,
-        re.MULTILINE,
-    ), "make test must depend on check-pgtestkit-tools"
-
-
-def test_check_target_covers_version_and_sibling_worker() -> None:
-    """The check must compare pgtestkit's version and keep pg_worker beside it."""
-    makefile = read_text(MAKEFILE)
-    check_recipe = recipe(makefile, "check-pgtestkit-tools")
-    assert "--version" in check_recipe, "the check must query pgtestkit --version"
-    assert "pg_worker" in check_recipe, "the check must require pg_worker"
-    assert "PG_EMBEDDED_WORKER" in check_recipe, (
-        "the check must honour PG_EMBEDDED_WORKER"
+    project, _shadow_dir, _install_root, env = fixture_project(tmp_path)
+    (project / "Cargo.lock").write_text(
+        '[[package]]\nname = "pgtestkit"\nversion = "9.9.9"\n',
+        encoding="utf-8",
     )
-    assert "worker_dir" in check_recipe and "setup_dir" in check_recipe, (
-        "the check must compare the worker and setup binary directories"
+    prepared = run_make(project, env, "prepare-pg-worker")
+    assert prepared.returncode != 0, (
+        "prepare-pg-worker accepted a pgtestkit install that did not match Cargo.lock"
     )
-    assert "pgtestkit_sha256" in check_recipe and "pg_worker_sha256" in check_recipe, (
-        "the check must verify the recorded release binary digests"
-    )
-    assert re.search(r"^PGTESTKIT_STAMP_FORMAT\s*:=\s*2$", makefile, re.MULTILINE), (
-        "the stamp format must be versioned so legacy stamps are invalidated"
-    )
-    assert 'grep -qx "format=$(PGTESTKIT_STAMP_FORMAT)"' in check_recipe, (
-        "the check must reject stamps without the current format marker"
+    assert "does not report pgtestkit 9.9.9" in prepared.stderr, (
+        f"prepare-pg-worker must read the expected version from Cargo.lock: "
+        f"{prepared.stderr}"
     )
 
 
-def test_prepare_target_installs_release_archive() -> None:
+def test_test_target_requires_pgtestkit_tools(tmp_path: Path) -> None:
+    """Dropping the prerequisite would let a missing worker run tests."""
+    project, _shadow_dir, _install_root, env = fixture_project(tmp_path)
+    capture = tmp_path / "captured-worker"
+    env["PGTESTKIT_TEST_CAPTURE"] = str(capture)
+    tested = run_make(project, env, "test")
+    assert tested.returncode != 0, "make test ran without the pgtestkit tool check"
+    assert "pgtestkit not found" in tested.stderr, (
+        f"make test must fail on missing pgtestkit tools: {tested.stderr}"
+    )
+    assert not capture.exists(), (
+        "make test must stop before cargo when the tool check fails"
+    )
+
+
+def test_prepare_target_installs_release_archive(tmp_path: Path) -> None:
     """Source builds would make CI depend on a compiler and crates.io builds."""
-    makefile = read_text(MAKEFILE)
-    prepare_recipe = recipe(makefile, "prepare-pg-worker")
-    assert "cargo binstall" in prepare_recipe, (
-        "prepare-pg-worker must use cargo binstall"
+    project, _shadow_dir, install_root, env = fixture_project(tmp_path)
+    args_path = tmp_path / "binstall-args"
+    env["PGTESTKIT_BINSTALL_ARGS"] = str(args_path)
+    prepared = run_make(project, env, "prepare-pg-worker")
+    assert prepared.returncode == 0, (
+        f"prepare-pg-worker failed: {prepared.stdout}{prepared.stderr}"
     )
-    assert "crate-meta-data,quick-install" in prepare_recipe, (
-        "prepare-pg-worker must restrict binstall to prebuilt release strategies"
+    arguments = args_path.read_text(encoding="utf-8").splitlines()
+    assert arguments[:1] == ["binstall"], (
+        f"prepare-pg-worker must use cargo binstall: {arguments}"
     )
-    assert "pgtestkit@$$expected" in prepare_recipe, (
-        "prepare-pg-worker must install the Cargo.lock version"
+    root_index = arguments.index("--root")
+    assert arguments[root_index + 1] == str(install_root.resolve()), (
+        f"prepare-pg-worker must install into its stamp root: {arguments}"
     )
-    assert re.search(r"^PGTESTKIT_INSTALL_ROOT\s*\?=", makefile, re.MULTILINE), (
-        "the Makefile must resolve the cargo-binstall install root explicitly"
+    strategies_index = arguments.index("--strategies")
+    assert arguments[strategies_index + 1] == "crate-meta-data,quick-install", (
+        "prepare-pg-worker must restrict binstall to prebuilt release strategies: "
+        f"{arguments}"
     )
-    assert '--root "$$install_root"' in prepare_recipe, (
-        "prepare-pg-worker must install into the root it stamps"
-    )
-    assert "format=%s" in prepare_recipe, (
-        "prepare-pg-worker must write the current stamp format"
+    assert f"pgtestkit@{PGTESTKIT_VERSION}" in arguments, (
+        f"prepare-pg-worker must install the Cargo.lock version: {arguments}"
     )
 
 
@@ -247,52 +238,78 @@ def test_test_target_binds_verified_worker_past_stale_local_worker(
     )
 
 
-def _step_index(path: Path, needle: str) -> int:
-    """Return the index of the first workflow step whose text contains *needle*.
-
-    Parsing through the strict loader keeps the order check tied to the actual
-    step list rather than to a substring search over the YAML source.
-    """
+def _run_step_index(path: Path, command: str) -> int:
+    """Return the index of the workflow step whose run command is *command*."""
     document = load_workflow(read_text(path))
     steps: list[dict[Any, Any]] = workflow_steps(document)
     for index, step in enumerate(steps):
-        haystack = " ".join(
-            str(step.get(key, "")) for key in ("name", "run", "uses")
-        )
-        if needle in haystack:
+        run = step.get("run")
+        if isinstance(run, str) and run.strip() == command:
             return index
-    raise AssertionError(f"{path.name} must have a step containing {needle!r}")
+    raise AssertionError(f"{path.name} must have a step running {command!r}")
+
+
+def _uses_step_index(path: Path, action: str) -> int:
+    """Return the index of the workflow step whose action contains *action*."""
+    document = load_workflow(read_text(path))
+    steps: list[dict[Any, Any]] = workflow_steps(document)
+    for index, step in enumerate(steps):
+        uses = step.get("uses")
+        if isinstance(uses, str) and action in uses:
+            return index
+    raise AssertionError(f"{path.name} must have a step using {action!r}")
 
 
 def test_workflows_use_release_worker_and_warm_cache() -> None:
     """Both lanes need the prebuilt worker pair and a warmed binary cache."""
-    test_step = {
-        CI: "generate-coverage",
-        COVERAGE_MAIN: "generate-coverage",
-    }
     for path in (CI, COVERAGE_MAIN):
-        workflow = read_text(path)
-        assert "make prepare-pg-worker" in workflow, (
+        document = load_workflow(read_text(path))
+        steps: list[dict[Any, Any]] = workflow_steps(document)
+        runs = [
+            run.strip()
+            for step in steps
+            if isinstance((run := step.get("run")), str)
+        ]
+        assert "make prepare-pg-worker" in runs, (
             f"{path.name} must install pgtestkit from the release archive"
         )
-        assert "make warm-postgres" in workflow, (
+        assert "make warm-postgres" in runs, (
             f"{path.name} must warm the PostgreSQL binary cache"
         )
-        assert "cargo install pg-embed-setup-unpriv" not in workflow, (
-            f"{path.name} must not build a worker from source"
+        assert not any(
+            "cargo install pg-embed-setup-unpriv" in run for run in runs
+        ), f"{path.name} must not build a worker from source"
+        assert not any(
+            "~/.cache/postgresql_embedded" in run for run in runs
+        ), f"{path.name} must use the pgtestkit binary cache path"
+        cache = next(
+            (step for step in steps if step.get("name") == "Cache pgtestkit binaries"),
+            None,
         )
-        assert "~/.cache/postgresql_embedded" not in workflow, (
-            f"{path.name} must use the pgtestkit binary cache path"
+        assert cache is not None, (
+            f"{path.name} must cache the pgtestkit install binaries"
         )
-        assert "~/.cargo/bin/.pgtestkit-install" in workflow, (
-            f"{path.name} must cache the pgtestkit install metadata"
+        settings = cache.get("with")
+        assert isinstance(settings, dict), (
+            f"{path.name}'s pgtestkit cache step must have inputs"
         )
-        assert "key: pgtestkit-v2-${{ hashFiles('Cargo.lock') }}" in workflow, (
-            f"{path.name} must use the current-format pgtestkit cache key"
-        )
-        install = _step_index(path, "make prepare-pg-worker")
-        warm = _step_index(path, "make warm-postgres")
-        tests = _step_index(path, test_step[path])
+        cached_paths = {
+            line.strip()
+            for line in str(settings.get("path", "")).splitlines()
+            if line.strip()
+        }
+        assert cached_paths == {
+            "~/.cargo/bin/pgtestkit",
+            "~/.cargo/bin/pg_worker",
+            "~/.cargo/bin/.pgtestkit-install",
+        }, f"{path.name} must cache both pgtestkit binaries and install metadata"
+        key = settings.get("key")
+        assert isinstance(key, str) and key.startswith(
+            "pgtestkit-v2-${{ hashFiles('Cargo.lock') }}"
+        ), f"{path.name} must use the current-format pgtestkit cache key"
+        install = _run_step_index(path, "make prepare-pg-worker")
+        warm = _run_step_index(path, "make warm-postgres")
+        tests = _uses_step_index(path, "generate-coverage")
         assert install < warm, (
             f"{path.name} must install pgtestkit before warming the binary cache"
         )
@@ -303,10 +320,9 @@ def test_workflows_use_release_worker_and_warm_cache() -> None:
 
 def test_coverage_main_uses_supported_ubuntu_image() -> None:
     """Ubuntu 26.04 lacks libxml2.so.2 for the current archives."""
-    workflow = read_text(COVERAGE_MAIN)
-    assert "runs-on: ubuntu-24.04" in workflow, (
+    document = load_workflow(read_text(COVERAGE_MAIN))
+    images = [job.get("runs-on") for job in workflow_jobs(document).values()]
+    assert images, "coverage-main must define at least one job"
+    assert all(image == "ubuntu-24.04" for image in images), (
         "coverage-main must run on the supported Ubuntu 24.04 image"
-    )
-    assert "runs-on: ubuntu-latest" not in workflow, (
-        "ubuntu-latest resolves to an unsupported image"
     )
