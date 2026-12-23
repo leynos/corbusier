@@ -83,17 +83,21 @@ impl CleanupWorker {
             .name("pgtestkit-temp-db-drop".to_owned())
             .spawn(move || {
                 if let Ok(inner) = receiver.recv() {
-                    let dropped =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(inner)));
-                    if dropped.is_err() {
-                        tracing::warn!("temporary database cleanup thread panicked");
-                    }
+                    drop_temporary_database(inner);
                 }
             })?;
         Ok(Self {
             sender,
             handle: Some(handle),
         })
+    }
+}
+
+/// Drops a temporary database on the cleanup thread and reports a panic.
+fn drop_temporary_database(inner: pgtestkit::TemporaryDatabase) {
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(inner)));
+    if dropped.is_err() {
+        tracing::warn!("temporary database cleanup thread panicked");
     }
 }
 
@@ -132,21 +136,21 @@ impl TemporaryDatabase {
 
 impl Drop for TemporaryDatabase {
     fn drop(&mut self) {
-        if let Some(inner) = self.inner.take() {
-            if let Err(error) = self.cleanup.sender.send(inner) {
-                tracing::warn!(
-                    %error,
-                    "temporary database cleanup thread stopped before receiving the database"
-                );
-                // Dropping here could start a nested runtime on a panicking
-                // Tokio thread and abort. Leaking the guard is safer.
-                std::mem::forget(error.0);
-            }
+        if let Some(inner) = self.inner.take()
+            && let Err(error) = self.cleanup.sender.send(inner)
+        {
+            tracing::warn!(
+                %error,
+                "temporary database cleanup thread stopped before receiving the database"
+            );
+            // Dropping here could start a nested runtime on a panicking
+            // Tokio thread and abort. Leaking the guard is safer.
+            std::mem::forget(error.0);
         }
-        if let Some(handle) = self.cleanup.handle.take() {
-            if handle.join().is_err() {
-                tracing::warn!("temporary database cleanup thread panicked");
-            }
+        if let Some(handle) = self.cleanup.handle.take()
+            && handle.join().is_err()
+        {
+            tracing::warn!("temporary database cleanup thread panicked");
         }
     }
 }
