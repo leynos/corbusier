@@ -5,7 +5,7 @@
 //! `pgtestkit` gives every cluster its own data directory and setup lock, so
 //! tests do not serialize on a process-wide test group.
 //!
-//! The database and template helpers in `pgtestkit` 0.9.0 are blocking. Tests
+//! The database and template helpers in `pgtestkit` 0.9.1 are blocking. Tests
 //! run inside a Tokio runtime, so they call those helpers through the shared
 //! [`run_blocking`] wrapper. The temporary-database guard is also dropped on a
 //! dedicated OS thread because its blocking cleanup opens a `postgres` client
@@ -18,6 +18,8 @@ mod timezone_tests;
 use pgtestkit::fixtures::shared_cluster_handle;
 use rstest::fixture;
 use std::io;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 
 /// Error type shared by the `PostgreSQL` integration test helpers.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -27,7 +29,7 @@ pub type PostgresCluster = &'static pgtestkit::ClusterHandle;
 
 /// Runs a blocking `pgtestkit` database operation away from the async runtime.
 ///
-/// The blocking `postgres` client used by `pgtestkit` 0.9.0 starts a runtime
+/// The blocking `postgres` client used by `pgtestkit` 0.9.1 starts a runtime
 /// internally, so calling these helpers directly from a Tokio worker thread
 /// panics. This wrapper is the single seam until upstream issue #515 ships
 /// async database and template helpers.
@@ -56,17 +58,51 @@ where
 
 /// RAII guard for a temporary test database.
 ///
-/// The guard owns a `pgtestkit::TemporaryDatabase` and drops it on a fresh
-/// thread so its blocking cleanup does not nest a runtime on a Tokio worker.
-/// Until upstream issue #515 provides an async drop path, callers must rely on
-/// `Drop` rather than calling the library's consuming drop methods.
+/// The guard owns a `pgtestkit::TemporaryDatabase` and a cleanup thread started
+/// before the database is created. `Drop` hands the database to that thread and
+/// waits for it to finish, so cleanup neither runs on a Tokio worker thread nor
+/// depends on spawning a thread during a potentially panicking drop. Until
+/// upstream issue #515 provides an async drop path, callers must rely on `Drop`
+/// rather than calling the library's consuming drop methods.
 pub struct TemporaryDatabase {
     inner: Option<pgtestkit::TemporaryDatabase>,
+    cleanup: CleanupWorker,
+}
+
+/// One-shot OS thread that drops a temporary database off the test runtime.
+struct CleanupWorker {
+    sender: mpsc::Sender<pgtestkit::TemporaryDatabase>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl CleanupWorker {
+    /// Starts the cleanup thread before any database exists to hand to it.
+    fn spawn() -> io::Result<Self> {
+        let (sender, receiver) = mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name("pgtestkit-temp-db-drop".to_owned())
+            .spawn(move || {
+                if let Ok(inner) = receiver.recv() {
+                    let dropped =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(inner)));
+                    if dropped.is_err() {
+                        tracing::warn!("temporary database cleanup thread panicked");
+                    }
+                }
+            })?;
+        Ok(Self {
+            sender,
+            handle: Some(handle),
+        })
+    }
 }
 
 impl TemporaryDatabase {
-    const fn new(inner: pgtestkit::TemporaryDatabase) -> Self {
-        Self { inner: Some(inner) }
+    const fn new(inner: pgtestkit::TemporaryDatabase, cleanup: CleanupWorker) -> Self {
+        Self {
+            inner: Some(inner),
+            cleanup,
+        }
     }
 
     /// Returns the database name.
@@ -97,19 +133,17 @@ impl TemporaryDatabase {
 impl Drop for TemporaryDatabase {
     fn drop(&mut self) {
         if let Some(inner) = self.inner.take() {
-            let spawned = std::thread::Builder::new()
-                .name("pgtestkit-temp-db-drop".to_owned())
-                .spawn(move || drop(inner));
-            let handle = match spawned {
-                Ok(handle) => handle,
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        "failed to spawn temporary database cleanup thread"
-                    );
-                    return;
-                }
-            };
+            if let Err(error) = self.cleanup.sender.send(inner) {
+                tracing::warn!(
+                    %error,
+                    "temporary database cleanup thread stopped before receiving the database"
+                );
+                // Dropping here could start a nested runtime on a panicking
+                // Tokio thread and abort. Leaking the guard is safer.
+                std::mem::forget(error.0);
+            }
+        }
+        if let Some(handle) = self.cleanup.handle.take() {
             if handle.join().is_err() {
                 tracing::warn!("temporary database cleanup thread panicked");
             }
@@ -135,21 +169,22 @@ impl Drop for TemporaryDatabase {
 /// # Errors
 ///
 /// Returns an error if the template does not exist, the database cannot be
-/// created, or the blocking worker fails.
+/// created, the cleanup thread cannot be started, or the blocking worker fails.
 pub async fn temporary_database_from_template(
     cluster: PostgresCluster,
     db_name: &str,
     template: &str,
 ) -> Result<TemporaryDatabase, BoxError> {
+    let cleanup = CleanupWorker::spawn().map_err(|err| Box::new(err) as BoxError)?;
     let owned_db_name = db_name.to_owned();
     let owned_template = template.to_owned();
-    run_blocking(move || {
+    let inner = run_blocking(move || {
         cluster
             .temporary_database_from_template(owned_db_name, owned_template)
-            .map(TemporaryDatabase::new)
             .map_err(|err| Box::new(err) as BoxError)
     })
-    .await
+    .await?;
+    Ok(TemporaryDatabase::new(inner, cleanup))
 }
 
 /// Provides a `PostgreSQL` test cluster suitable for the current test runner.

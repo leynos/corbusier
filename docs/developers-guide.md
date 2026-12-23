@@ -472,10 +472,12 @@ helper such as `EnvVarGuard`; tests that need an explicit environment use
 
 ### PostgreSQL test cluster (`tests/postgres/cluster`)
 
-The PostgreSQL tests run on an embedded cluster provided by `pgtestkit` 0.9.0
-as a dev-dependency; CI has no database service. `pgtestkit` owns the
-privileged worker lifecycle through its sibling `pg_worker` binary, replacing
-the retired local worker and the in-process `postgresql_embedded` path.
+The PostgreSQL tests run on an embedded cluster provided by `pgtestkit` 0.9.1
+as a dev-dependency; CI has no database service. The branch ships 0.9.1, which
+removes the YAML parser dependency and its `serde-saphyr`/`smallvec` 2.x chain
+from the lockfile. `pgtestkit` owns the privileged worker lifecycle through its
+sibling `pg_worker` binary, replacing the retired local worker and the
+in-process `postgresql_embedded` path.
 
 `tests/postgres/cluster` exposes the shared cluster through
 `pgtestkit::fixtures::shared_cluster_handle` on a scoped OS thread. The
@@ -494,15 +496,15 @@ Per-test isolation uses the library template helpers: `ensure_template` calls
 `ClusterHandle::ensure_template_exists` with the repository migrations, and
 each test clones a temporary database with
 `ClusterHandle::temporary_database_from_template`. The blocking
-`postgres`-client helpers in `pgtestkit` 0.9.0 cannot run on a Tokio worker
+`postgres`-client helpers in `pgtestkit` 0.9.1 cannot run on a Tokio worker
 thread, so tests call them through one shared `run_blocking` wrapper
-(`tokio::task::spawn_blocking`). The temporary-database guard also drops on a
-fresh OS thread for the same reason. Both are interim adaptations to the
-missing async database API in upstream issue
+(`tokio::task::spawn_blocking`). The temporary-database guard starts a
+dedicated cleanup thread before creating the database and hands it to that
+thread from `Drop`, which waits for synchronous cleanup to finish. Both are
+interim adaptations to the missing async database API in upstream issue
 <https://github.com/leynos/pg-embed-setup-unpriv/issues/515>; remove them once
-that issue ships. Do not call the library's consuming `drop_database` or
-`force_drop` methods in 0.9.0: its `Drop` implementation runs cleanup again, so
-rely on the guard's single `Drop`.
+that issue ships. The guard relies on the library's `Drop` implementation and
+does not call the consuming `drop_database` or `force_drop` methods.
 
 Worker and library versions are checked from `Cargo.lock` rather than assumed:
 
@@ -515,7 +517,7 @@ Worker and library versions are checked from `Cargo.lock` rather than assumed:
   version `2`, the locked version, and the SHA-256 digest of each binary, then
   runs the check again. The stamp is therefore bound to what binstall
   installed, not to whichever pair an earlier `PATH` directory happens to
-  shadow. Because `pg_worker` has no version query in 0.9.0
+  shadow. Because `pg_worker` has no version query in 0.9.1
   ([upstream #522](https://github.com/leynos/pg-embed-setup-unpriv/issues/522)),
   that stamp records that both files came from the same release install.
 - `make check-pgtestkit-tools` verifies that `.pgtestkit-install` declares stamp
@@ -535,9 +537,9 @@ Worker and library versions are checked from `Cargo.lock` rather than assumed:
 
 The embedded PostgreSQL installation is warmed through `PG_BINARY_CACHE_DIR`
 with `make warm-postgres`, which runs the `pgtestkit` setup binary against a
-throwaway runtime and data directory. The binary selection and runtime
-preflight are documented in the
-[pgtestkit users' guide](pgtestkit-users-guide.md). Ubuntu 24.04 is the
+throwaway runtime and data directory whose parent is made traversable for the
+unprivileged worker. The binary selection and runtime preflight are documented
+in the [pgtestkit users' guide](pgtestkit-users-guide.md). Ubuntu 24.04 is the
 supported CI image and requires `libxml2`, `libgssapi-krb5-2`, `libc-bin` and
 `tzdata`; current archives on Ubuntu 26.04 lack `libxml2.so.2` and fail the
 preflight. Diesel links against the system `libpq`, so CI also installs

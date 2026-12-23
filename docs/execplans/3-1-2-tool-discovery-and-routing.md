@@ -1388,5 +1388,5 @@ Table 3.1.3: File manifest — modified files for roadmap 3.1.2
 [^1]: `docs/rust-testing-with-rstest-fixtures.md`
 [^2]: `docs/reliable-testing-in-rust-via-dependency-injection.md`
 [^3]: `docs/rstest-bdd-users-guide.md`
-[^4]: `docs/pgtestkit-users-guide.md`
+[^4]: `docs/pg-embed-setup-unpriv-users-guide.md`
 [^5]: `docs/complexity-antipatterns-and-refactoring-strategies.md`

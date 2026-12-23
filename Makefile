@@ -69,7 +69,7 @@ STANDARD_RUSTFLAGS := -Zthreads=8$(if $(filter Linux,$(BUILD_HOST_OS)), -Clink-a
 # The embedded PostgreSQL harness version is read from Cargo.lock so the
 # installed pgtestkit and its sibling pg_worker cannot drift from the library.
 PGTESTKIT_VERSION := $(shell awk '$$0 == "name = \"pgtestkit\"" { found = 1; next } found && /^version = / { gsub(/"/, "", $$3); print $$3; exit }' Cargo.lock)
-# pgtestkit 0.9.0's pg_worker has no version query (upstream issue #522), so
+# pgtestkit 0.9.1's pg_worker has no version query (upstream issue #522), so
 # prepare-pg-worker records the locked version and the digests of both
 # binaries in a stamp beside them. check-pgtestkit-tools rejects a sibling
 # that no longer matches that release install. Format 2 invalidates legacy
@@ -80,12 +80,13 @@ PGTESTKIT_STAMP_FORMAT := 2
 # ~/.cargo. Resolve the same root explicitly so the stamp records the binaries
 # binstall actually installed rather than a pair earlier on PATH that shadows it.
 PGTESTKIT_INSTALL_ROOT ?= $(if $(CARGO_INSTALL_ROOT),$(CARGO_INSTALL_ROOT),$(if $(CARGO_HOME),$(CARGO_HOME),$(HOME)/.cargo))
-PGTESTKIT_WORKER_SELECTED := $(if $(strip $(PG_EMBEDDED_WORKER)),$(strip $(PG_EMBEDDED_WORKER)),$(shell command -v pg_worker 2>/dev/null || true))
+PGTESTKIT_WORKER_SELECTED = $(if $(strip $(PG_EMBEDDED_WORKER)),$(strip $(PG_EMBEDDED_WORKER)),$(shell command -v pg_worker 2>/dev/null || true))
 # pgtestkit resolves CARGO_BIN_EXE_pg_worker and a target/debug/pg_worker beside
 # the test executable when PG_EMBEDDED_WORKER is unset. Passing the verified
 # PATH worker in PG_EMBEDDED_WORKER binds tests to it instead of letting a
-# stale local worker win.
-PGTESTKIT_WORKER := $(shell set -eu; selected="$(strip $(PGTESTKIT_WORKER_SELECTED))"; \
+# stale local worker win. Both variables expand at use so a combined
+# `make prepare-pg-worker test` resolves the newly installed worker.
+PGTESTKIT_WORKER = $(shell set -eu; selected="$(strip $(PGTESTKIT_WORKER_SELECTED))"; \
 	if [ -z "$$selected" ]; then exit 0; fi; \
 	dir="$$(cd "$$(dirname "$$selected")" 2>/dev/null && pwd -P)" || exit 0; \
 	printf '%s/%s\n' "$$dir" "$$(basename "$$selected")")
@@ -223,6 +224,7 @@ warm-postgres: check-pgtestkit-tools ## Download embedded PostgreSQL binaries in
 	@set -eu; \
 	tmp="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmp"' EXIT HUP INT TERM; \
+	chmod 0755 "$$tmp"; \
 	PG_BINARY_CACHE_DIR="$(PG_BINARY_CACHE_DIR)" \
 		PG_RUNTIME_DIR="$$tmp/runtime" PG_DATA_DIR="$$tmp/data" \
 		pgtestkit; \

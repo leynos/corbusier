@@ -209,7 +209,7 @@ registry architecture).
 [^4]: `docs/reliable-testing-in-rust-via-dependency-injection.md`.
 [^5]: `docs/rust-doctest-dry-guide.md`.
 [^6]: `docs/complexity-antipatterns-and-refactoring-strategies.md`.
-[^7]: `docs/pgtestkit-users-guide.md`.
+[^7]: `docs/pg-embed-setup-unpriv-users-guide.md`.
 [^8]: `docs/ortho-config-users-guide.md`.
 [^9]: `docs/rstest-bdd-users-guide.md`.
 

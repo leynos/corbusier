@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"
+PGTESTKIT_VERSION = "0.9.1"
 CARGO_STUB = """#!/bin/sh
 set -eu
 if [ "$1" = "binstall" ]; then
@@ -34,10 +35,17 @@ if [ "$1" = "binstall" ]; then
     cat > "$dir/pgtestkit" <<'PGTESTKIT'
 #!/bin/sh
 if [ "$1" = "--version" ]; then
-    printf 'pgtestkit 0.9.0\\n'
+    printf 'pgtestkit __PGTESTKIT_VERSION__\\n'
     exit 0
 fi
-exit 1
+if [ -n "${PGTESTKIT_TEST_MODE_CAPTURE:-}" ] && [ -n "${PG_RUNTIME_DIR:-}" ]; then
+    stat -c '%a' "$(dirname "$PG_RUNTIME_DIR")" > "$PGTESTKIT_TEST_MODE_CAPTURE"
+fi
+if [ -n "${PGTESTKIT_WARM_POPULATE:-}" ]; then
+    mkdir -p "$PG_BINARY_CACHE_DIR"
+    printf 'warm\\n' > "$PG_BINARY_CACHE_DIR/postgres.tar.gz"
+fi
+exit 0
 PGTESTKIT
     printf '#!/bin/sh\\nexit 0\\n' > "$dir/pg_worker"
     chmod +x "$dir/pgtestkit" "$dir/pg_worker"
@@ -53,7 +61,7 @@ else
     selected="$(command -v pg_worker 2>/dev/null || printf 'unresolved')"
 fi
 printf '%s\\n' "$selected" > "$PGTESTKIT_TEST_CAPTURE"
-"""
+""".replace("__PGTESTKIT_VERSION__", PGTESTKIT_VERSION)
 
 
 def read_text(path: Path) -> str:
@@ -80,7 +88,7 @@ def stamp_text(format_version: str | None, setup: Path, worker: Path) -> str:
     """
     format_line = "" if format_version is None else f"format={format_version}\n"
     return (
-        f"{format_line}version=0.9.0\n"
+        f"{format_line}version={PGTESTKIT_VERSION}\n"
         f"pgtestkit_sha256={sha256(setup)}\n"
         f"pg_worker_sha256={sha256(worker)}\n"
     )
@@ -94,7 +102,7 @@ def fixture_project(
     project.mkdir()
     (project / "Makefile").write_text(read_text(MAKEFILE), encoding="utf-8")
     (project / "Cargo.lock").write_text(
-        '[[package]]\nname = "pgtestkit"\nversion = "0.9.0"\n',
+        f'[[package]]\nname = "pgtestkit"\nversion = "{PGTESTKIT_VERSION}"\n',
         encoding="utf-8",
     )
     shadow_dir = tmp_path / "shadow-bin"
@@ -111,22 +119,28 @@ def fixture_project(
         "MFLAGS",
         "MAKEFLAGS",
         "PG_EMBEDDED_WORKER",
+        "CARGO",
         "CARGO_INSTALL_ROOT",
         "CARGO_HOME",
+        "PGTESTKIT_INSTALL_ROOT",
+        "PG_BINARY_CACHE_DIR",
+        "PGTESTKIT_TEST_CAPTURE",
     ):
         env.pop(key, None)
+    env["CARGO"] = str(shadow_dir / "cargo")
     env["CARGO_INSTALL_ROOT"] = str(install_root)
     env["CARGO_HOME"] = str(cargo_home)
+    env["PGTESTKIT_INSTALL_ROOT"] = str(install_root)
     env["PATH"] = f"{shadow_dir}:{install_root / 'bin'}:/usr/bin:/bin"
     return project, shadow_dir, install_root, env
 
 
 def run_make(
-    project: Path, env: dict[str, str], target: str
+    project: Path, env: dict[str, str], *targets: str
 ) -> subprocess.CompletedProcess[str]:
-    """Run *target* in the fixture *project* and return the completed process."""
+    """Run *targets* in the fixture *project* and return the completed process."""
     return subprocess.run(
-        ["make", "-C", str(project), target],
+        ["make", "-C", str(project), *targets],
         env=env,
         check=False,
         capture_output=True,
@@ -154,7 +168,7 @@ def write_shadow_pair(shadow_dir: Path) -> None:
     write_executable(
         shadow_dir / "pgtestkit",
         "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n"
-        "    printf 'pgtestkit 0.9.0\\n'\n    exit 0\nfi\nexit 1\n",
+        f"    printf 'pgtestkit {PGTESTKIT_VERSION}\\n'\n    exit 0\nfi\nexit 1\n",
     )
     write_executable(
         shadow_dir / "pg_worker", "#!/bin/sh\n# stale shadow worker\nexit 1\n"

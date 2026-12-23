@@ -290,7 +290,7 @@ listed here so the implementation can proceed without rediscovery.[^1][^2][^3]
 [^2]: `docs/corbusier-design.md` §2.1.4, §6.2.1, §6.3.1.5, and §6.4.1.
 [^3]: `docs/rust-testing-with-rstest-fixtures.md`.
 [^4]: `docs/rstest-bdd-users-guide.md`.
-[^5]: `docs/pgtestkit-users-guide.md`.
+[^5]: `docs/pg-embed-setup-unpriv-users-guide.md`.
 [^6]: `docs/reliable-testing-in-rust-via-dependency-injection.md`.
 [^7]: `docs/rust-doctest-dry-guide.md`.
 [^8]: `docs/complexity-antipatterns-and-refactoring-strategies.md`.
