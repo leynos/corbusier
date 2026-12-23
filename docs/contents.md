@@ -75,7 +75,7 @@ the first stop when choosing which document to read or update.
 - [pgtestkit users' guide](pgtestkit-users-guide.md) explains the embedded
   PostgreSQL test harness and local setup constraints.
 - [pgtestkit v0.9.0 migration guide](pgtestkit-v0-9-0-migration-guide.md)
-  records the upgrade from v0.8.0 and earlier releases.
+  records the upgrade from v0.8.0 to v0.9.0.
 - [pgtestkit v0.9.0 documentation provenance](pgtestkit-v0-9-0-provenance.md)
   records the pinned upstream revision and vendoring tool revision.
 - [pgtestkit v0.9.0 adoption](postmortems/pgtestkit-v0-9-0-adoption.md)

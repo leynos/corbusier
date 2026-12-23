@@ -23,9 +23,8 @@ from pgtestkit_fixture import (
     write_executable,
     write_shadow_pair,
 )
-from workflow_loader import load_workflow
+from workflow_loader import Document, load_workflow
 from workflow_reading import jobs as workflow_jobs
-from workflow_reading import steps as workflow_steps
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -39,6 +38,8 @@ def test_pgtestkit_version_comes_from_cargo_lock(tmp_path: Path) -> None:
         '[[package]]\nname = "pgtestkit"\nversion = "9.9.9"\n',
         encoding="utf-8",
     )
+    args_path = tmp_path / "binstall-args"
+    env["PGTESTKIT_BINSTALL_ARGS"] = str(args_path)
     prepared = run_make(project, env, "prepare-pg-worker")
     assert prepared.returncode != 0, (
         "prepare-pg-worker accepted a pgtestkit install that did not match Cargo.lock"
@@ -46,6 +47,12 @@ def test_pgtestkit_version_comes_from_cargo_lock(tmp_path: Path) -> None:
     assert "does not report pgtestkit 9.9.9" in prepared.stderr, (
         f"prepare-pg-worker must read the expected version from Cargo.lock: "
         f"{prepared.stderr}"
+    )
+    assert args_path.is_file(), "prepare-pg-worker did not invoke cargo binstall"
+    arguments = args_path.read_text(encoding="utf-8").splitlines()
+    assert "pgtestkit@9.9.9" in arguments, (
+        "prepare-pg-worker must request the Cargo.lock version from binstall: "
+        f"{arguments}"
     )
 
 
@@ -238,84 +245,129 @@ def test_test_target_binds_verified_worker_past_stale_local_worker(
     )
 
 
-def _run_step_index(path: Path, command: str) -> int:
-    """Return the index of the workflow step whose run command is *command*."""
-    document = load_workflow(read_text(path))
-    steps: list[dict[Any, Any]] = workflow_steps(document)
+def _job_steps(job: dict[Any, Any]) -> list[dict[Any, Any]]:
+    """Return the mapping steps of *job* in document order."""
+    raw = job.get("steps")
+    if not isinstance(raw, list):
+        return []
+    return [step for step in raw if isinstance(step, dict)]
+
+
+def _run_step_index(steps: list[dict[Any, Any]], command: str) -> int:
+    """Return the index of the step in *steps* whose run command is *command*."""
     for index, step in enumerate(steps):
         run = step.get("run")
         if isinstance(run, str) and run.strip() == command:
             return index
-    raise AssertionError(f"{path.name} must have a step running {command!r}")
+    raise AssertionError(f"workflow job must have a step running {command!r}")
 
 
-def _uses_step_index(path: Path, action: str) -> int:
-    """Return the index of the workflow step whose action contains *action*."""
-    document = load_workflow(read_text(path))
-    steps: list[dict[Any, Any]] = workflow_steps(document)
+def _uses_step_index(steps: list[dict[Any, Any]], action: str) -> int:
+    """Return the index of the step in *steps* whose action contains *action*."""
     for index, step in enumerate(steps):
         uses = step.get("uses")
         if isinstance(uses, str) and action in uses:
             return index
-    raise AssertionError(f"{path.name} must have a step using {action!r}")
+    raise AssertionError(f"workflow job must have a step using {action!r}")
+
+
+def _coverage_jobs(
+    document: Document,
+) -> list[tuple[object, list[dict[Any, Any]]]]:
+    """Return jobs that run generate-coverage together with their steps."""
+    coverage_jobs: list[tuple[object, list[dict[Any, Any]]]] = []
+    for name, job in workflow_jobs(document).items():
+        steps = _job_steps(job)
+        if any(
+            isinstance((uses := step.get("uses")), str)
+            and "generate-coverage" in uses
+            for step in steps
+        ):
+            coverage_jobs.append((name, steps))
+    return coverage_jobs
+
+
+def _assert_cached_pgtestkit_binaries(
+    path: Path, job_name: object, steps: list[dict[Any, Any]]
+) -> None:
+    """Assert *job_name* caches both pgtestkit binaries and install metadata."""
+    cache = next(
+        (step for step in steps if step.get("name") == "Cache pgtestkit binaries"),
+        None,
+    )
+    assert cache is not None, (
+        f"{path.name} job {job_name!r} must cache the pgtestkit install binaries"
+    )
+    settings = cache.get("with")
+    assert isinstance(settings, dict), (
+        f"{path.name} job {job_name!r}'s pgtestkit cache step must have inputs"
+    )
+    cached_paths = {
+        line.strip()
+        for line in str(settings.get("path", "")).splitlines()
+        if line.strip()
+    }
+    assert cached_paths == {
+        "~/.cargo/bin/pgtestkit",
+        "~/.cargo/bin/pg_worker",
+        "~/.cargo/bin/.pgtestkit-install",
+    }, (
+        f"{path.name} job {job_name!r} must cache both pgtestkit binaries "
+        "and install metadata"
+    )
+    key = settings.get("key")
+    assert isinstance(key, str) and key.startswith(
+        "pgtestkit-v2-${{ hashFiles('Cargo.lock') }}"
+    ), (
+        f"{path.name} job {job_name!r} must use the current-format pgtestkit "
+        "cache key"
+    )
+
+
+def _assert_coverage_job_preparation(
+    path: Path, job_name: object, steps: list[dict[Any, Any]]
+) -> None:
+    """Assert *job_name* installs and warms pgtestkit before coverage."""
+    runs = [
+        run.strip()
+        for step in steps
+        if isinstance((run := step.get("run")), str)
+    ]
+    assert "make prepare-pg-worker" in runs, (
+        f"{path.name} job {job_name!r} must install pgtestkit from the "
+        "release archive"
+    )
+    assert "make warm-postgres" in runs, (
+        f"{path.name} job {job_name!r} must warm the PostgreSQL binary cache"
+    )
+    assert not any(
+        "cargo install pg-embed-setup-unpriv" in run for run in runs
+    ), f"{path.name} job {job_name!r} must not build a worker from source"
+    assert not any(
+        "~/.cache/postgresql_embedded" in run for run in runs
+    ), f"{path.name} job {job_name!r} must use the pgtestkit binary cache path"
+    _assert_cached_pgtestkit_binaries(path, job_name, steps)
+    install = _run_step_index(steps, "make prepare-pg-worker")
+    warm = _run_step_index(steps, "make warm-postgres")
+    tests = _uses_step_index(steps, "generate-coverage")
+    assert install < warm, (
+        f"{path.name} job {job_name!r} must install pgtestkit before warming "
+        "the binary cache"
+    )
+    assert warm < tests, (
+        f"{path.name} job {job_name!r} must warm the binary cache before "
+        "running PostgreSQL tests"
+    )
 
 
 def test_workflows_use_release_worker_and_warm_cache() -> None:
     """Both lanes need the prebuilt worker pair and a warmed binary cache."""
     for path in (CI, COVERAGE_MAIN):
         document = load_workflow(read_text(path))
-        steps: list[dict[Any, Any]] = workflow_steps(document)
-        runs = [
-            run.strip()
-            for step in steps
-            if isinstance((run := step.get("run")), str)
-        ]
-        assert "make prepare-pg-worker" in runs, (
-            f"{path.name} must install pgtestkit from the release archive"
-        )
-        assert "make warm-postgres" in runs, (
-            f"{path.name} must warm the PostgreSQL binary cache"
-        )
-        assert not any(
-            "cargo install pg-embed-setup-unpriv" in run for run in runs
-        ), f"{path.name} must not build a worker from source"
-        assert not any(
-            "~/.cache/postgresql_embedded" in run for run in runs
-        ), f"{path.name} must use the pgtestkit binary cache path"
-        cache = next(
-            (step for step in steps if step.get("name") == "Cache pgtestkit binaries"),
-            None,
-        )
-        assert cache is not None, (
-            f"{path.name} must cache the pgtestkit install binaries"
-        )
-        settings = cache.get("with")
-        assert isinstance(settings, dict), (
-            f"{path.name}'s pgtestkit cache step must have inputs"
-        )
-        cached_paths = {
-            line.strip()
-            for line in str(settings.get("path", "")).splitlines()
-            if line.strip()
-        }
-        assert cached_paths == {
-            "~/.cargo/bin/pgtestkit",
-            "~/.cargo/bin/pg_worker",
-            "~/.cargo/bin/.pgtestkit-install",
-        }, f"{path.name} must cache both pgtestkit binaries and install metadata"
-        key = settings.get("key")
-        assert isinstance(key, str) and key.startswith(
-            "pgtestkit-v2-${{ hashFiles('Cargo.lock') }}"
-        ), f"{path.name} must use the current-format pgtestkit cache key"
-        install = _run_step_index(path, "make prepare-pg-worker")
-        warm = _run_step_index(path, "make warm-postgres")
-        tests = _uses_step_index(path, "generate-coverage")
-        assert install < warm, (
-            f"{path.name} must install pgtestkit before warming the binary cache"
-        )
-        assert warm < tests, (
-            f"{path.name} must warm the binary cache before running PostgreSQL tests"
-        )
+        coverage_jobs = _coverage_jobs(document)
+        assert coverage_jobs, f"{path.name} must define a coverage job"
+        for job_name, steps in coverage_jobs:
+            _assert_coverage_job_preparation(path, job_name, steps)
 
 
 def test_coverage_main_uses_supported_ubuntu_image() -> None:
