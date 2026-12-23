@@ -2206,7 +2206,7 @@ Table 3.3.3-1: Development and testing dependencies.
 | rstest    | 0.26.1  | Parameterized test fixtures   | crates.io |
 | mockall   | 0.14.0  | Mock generation               | crates.io |
 | eyre      | 0.6.12  | Error reporting for tests     | crates.io |
-| pgtestkit | 0.9.0   | Embedded PostgreSQL for tests | crates.io |
+| pgtestkit | 0.9.1   | Embedded PostgreSQL for tests | crates.io |
 <!-- markdownlint-enable MD058 -->
 
 #### 3.3.4 Version Management Strategy

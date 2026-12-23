@@ -917,6 +917,17 @@ index), and [#525](https://github.com/leynos/pg-embed-setup-unpriv/issues/525)
 did not require new workarounds for them beyond the documented fixture and
 worker checks above.
 
+## Addendum: branch ships v0.9.1
+
+The branch now ships `pgtestkit` v0.9.1. The v0.9.0 measurements and findings
+above remain the historical adoption record. v0.9.1 removes the YAML
+configuration parser, which drops `serde-saphyr` and `smallvec` 2.x from
+`Cargo.lock`, exposes JSON5 and TOML as crate features, adds
+injected-environment shared-cluster constructors, and repairs binary cache
+entries missing UTC time-zone files. The blocking database and
+temporary-database cleanup shims remain because upstream #515 is not part of
+v0.9.1.
+
 ## Related issues and closure
 
 - [Corbusier #330](https://github.com/leynos/corbusier/issues/330) is the

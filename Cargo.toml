@@ -81,7 +81,7 @@ mockall = "0.15.0"
 eyre = "0.6.12"
 # Embedded PostgreSQL test harness; the matching `pg_worker` binary is
 # provisioned from the same release archive (see `make prepare-pg-worker`).
-pgtestkit = "0.9.0"
+pgtestkit = "0.9.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [lints.clippy]
