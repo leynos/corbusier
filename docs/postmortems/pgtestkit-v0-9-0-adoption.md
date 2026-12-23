@@ -926,7 +926,9 @@ configuration parser, which drops `serde-saphyr` and `smallvec` 2.x from
 injected-environment shared-cluster constructors, and repairs binary cache
 entries missing UTC time-zone files. The blocking database and
 temporary-database cleanup shims remain because upstream #515 is not part of
-v0.9.1.
+v0.9.1. The root, interrupted-run, and benchmark results above were not
+repeated on v0.9.1 and remain unverified for this branch; the root check used a
+rootless user namespace and the benchmark did not isolate worker overhead.
 
 ## Related issues and closure
 

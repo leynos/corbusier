@@ -21,6 +21,7 @@ mod timezone_tests;
 
 use pgtestkit::fixtures::shared_cluster_handle;
 use rstest::fixture;
+use std::future::Future;
 use std::io;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -194,28 +195,57 @@ pub async fn temporary_database_from_template(
     db_name: &str,
     template: &str,
 ) -> Result<TemporaryDatabase, BoxError> {
-    temporary_database_from_template_with(cluster, db_name, template, CleanupWorker::spawn).await
+    temporary_database_from_template_with(
+        TemporaryDatabaseRequest {
+            cluster,
+            db_name,
+            template,
+        },
+        CleanupWorker::spawn,
+        run_blocking,
+    )
+    .await
 }
 
-async fn temporary_database_from_template_with<F>(
+/// Inputs for creating a temporary database from a template.
+struct TemporaryDatabaseRequest<'a> {
     cluster: PostgresCluster,
-    db_name: &str,
-    template: &str,
+    db_name: &'a str,
+    template: &'a str,
+}
+
+/// Blocking operation that creates a temporary database and its cleanup guard.
+type CreateTemporaryDatabase =
+    Box<dyn FnOnce() -> Result<TemporaryDatabase, BoxError> + Send + 'static>;
+
+async fn temporary_database_from_template_with<F, R, Fut>(
+    request: TemporaryDatabaseRequest<'_>,
     spawn_cleanup: F,
+    run: R,
 ) -> Result<TemporaryDatabase, BoxError>
 where
     F: FnOnce() -> io::Result<CleanupWorker>,
+    R: FnOnce(CreateTemporaryDatabase) -> Fut,
+    Fut: Future<Output = Result<TemporaryDatabase, BoxError>>,
 {
     let cleanup = spawn_cleanup().map_err(|err| Box::new(err) as BoxError)?;
+    let TemporaryDatabaseRequest {
+        cluster,
+        db_name,
+        template,
+    } = request;
     let owned_db_name = db_name.to_owned();
     let owned_template = template.to_owned();
-    let inner = run_blocking(move || {
-        cluster
+    // Wrap the raw guard before returning from the blocking task. If the
+    // caller is cancelled after the task completes, Tokio drops the finished
+    // result on a runtime thread, so it must already own the cleanup thread.
+    let operation: CreateTemporaryDatabase = Box::new(move || {
+        let inner = cluster
             .temporary_database_from_template(owned_db_name, owned_template)
-            .map_err(|err| Box::new(err) as BoxError)
-    })
-    .await?;
-    Ok(TemporaryDatabase::new(inner, cleanup))
+            .map_err(|err| Box::new(err) as BoxError)?;
+        Ok(TemporaryDatabase::new(inner, cleanup))
+    });
+    run(operation).await
 }
 
 /// Provides a `PostgreSQL` test cluster suitable for the current test runner.

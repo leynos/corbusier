@@ -1,8 +1,8 @@
 //! Tests for temporary-database cleanup thread hand-off and failure paths.
 
 use super::{
-    BoxError, CleanupWorker, PostgresCluster, TemporaryDatabase, drop_temporary_database,
-    postgres_cluster, run_blocking, temporary_database_from_template,
+    BoxError, CleanupWorker, PostgresCluster, TemporaryDatabase, TemporaryDatabaseRequest,
+    drop_temporary_database, postgres_cluster, run_blocking, temporary_database_from_template,
     temporary_database_from_template_with,
 };
 use crate::postgres::helpers::{TEMPLATE_DB, ensure_template};
@@ -115,9 +115,15 @@ async fn spawn_failure_returns_before_database_creation(
 ) -> Result<(), BoxError> {
     let cluster = postgres_cluster?;
     let db_name = format!("spawn_failure_{}", Uuid::new_v4());
-    let result = temporary_database_from_template_with(cluster, &db_name, TEMPLATE_DB, || {
-        Err(io::Error::other("cleanup thread spawn refused"))
-    })
+    let result = temporary_database_from_template_with(
+        TemporaryDatabaseRequest {
+            cluster,
+            db_name: &db_name,
+            template: TEMPLATE_DB,
+        },
+        || Err(io::Error::other("cleanup thread spawn refused")),
+        run_blocking,
+    )
     .await;
     let error = result
         .err()
@@ -129,6 +135,58 @@ async fn spawn_failure_returns_before_database_creation(
     assert!(
         !database_exists(cluster, &db_name).await?,
         "spawn failure should return before a database guard is created"
+    );
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelled_creation_removes_completed_database(
+    postgres_cluster: Result<PostgresCluster, BoxError>,
+) -> Result<(), BoxError> {
+    let cluster = postgres_cluster?;
+    ensure_template(cluster).await?;
+    let db_name = format!("cancelled_create_{}", Uuid::new_v4());
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let owned_name = db_name.clone();
+    let task = tokio::spawn(async move {
+        temporary_database_from_template_with(
+            TemporaryDatabaseRequest {
+                cluster,
+                db_name: &owned_name,
+                template: TEMPLATE_DB,
+            },
+            CleanupWorker::spawn,
+            move |operation| {
+                let handle = tokio::task::spawn_blocking(operation);
+                async move {
+                    while !handle.is_finished() {
+                        tokio::task::yield_now().await;
+                    }
+                    assert!(
+                        ready_tx.send(()).is_ok(),
+                        "cancellation test receiver should still be listening"
+                    );
+                    // Stay pending so the caller is cancelled while holding the
+                    // finished blocking result instead of receiving it.
+                    std::future::pending::<Result<TemporaryDatabase, BoxError>>().await
+                }
+            },
+        )
+        .await
+    });
+    ready_rx
+        .await
+        .expect("blocking creation should finish before cancellation");
+    task.abort();
+    let outcome = task.await;
+    assert!(
+        outcome.is_err(),
+        "aborting the creation task should cancel it"
+    );
+    assert!(
+        !database_exists(cluster, &db_name).await?,
+        "discarding a completed creation result should remove the database"
     );
     Ok(())
 }
