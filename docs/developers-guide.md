@@ -465,68 +465,90 @@ Rust tests must not change the process-wide environment or working directory,
 because that forces the runner to serialize them. `clippy.toml` disallows
 `std::env::set_var`, `std::env::remove_var` and `std::env::set_current_dir`.
 Inject an environment object, or isolate the change to a subprocess
-(`Command::env`, `Command::current_dir`).
-
-Two kinds of call site carry
-`#[expect(clippy::disallowed_methods, reason = ..)]` instead. Never use
-`allow`: an `expect` reports itself once its site is gone.
-
-- The test environment guard in `tests/test_helpers/mod.rs` is a
-  mutex-serialized exception for the shared-cluster harness alone
-  (`ManagedCluster::new`, `start_in_process` and `drop_privileges_if_root` in
-  `tests/postgres/cluster`). The tests of the worker, port and shared-directory
-  helpers now inject an environment reader (`worker_locator::EnvReader`) and no
-  longer change the process environment. The harness still has to: it starts
-  PostgreSQL inside the test process, and `pg-embed-setup-unpriv` 0.7 reads
-  `PG_*` and `PG_EMBEDDED_WORKER` from the process environment while doing so.
-  The mutex serializes only the guard's own writers, not every reader of the
-  environment, so this is a temporary trade-off and not a safety guarantee. The
-  guard goes when the cluster API takes an injected environment
-  (<https://github.com/leynos/pg-embed-setup-unpriv/issues/441>); that issue
-  notes in-process paths may then still need a worker or a documented writer.
-  The remaining work is tracked in
-  <https://github.com/leynos/corbusier/issues/176>.
-- The `pg_worker` binary sets its own environment (the dropped user's identity
-  and the PostgreSQL settings) before it starts PostgreSQL. That is
-  single-threaded production code, not a test, and it stays by design.
+(`Command::env`, `Command::current_dir`). The PostgreSQL cluster fixture uses
+`pgtestkit`'s documented shared fixture and exposes no environment-mutating
+helper such as `EnvVarGuard`; tests that need an explicit environment use
+`pgtestkit`'s injected-environment constructors.
 
 ### PostgreSQL test cluster (`tests/postgres/cluster`)
 
-The PostgreSQL tests run on an embedded cluster provided by
-`pg-embed-setup-unpriv` 0.7.0 with the `diesel-support` and `async-api`
-features; CI has no database service. Each test is its own process under
-nextest, and the suite shares one cluster across those processes: the first
-process runs `initdb`, and later processes find the initialized directory and
-only start the server.
+The PostgreSQL tests run on an embedded cluster provided by `pgtestkit` 0.9.1
+as a dev-dependency; CI has no database service. The branch ships 0.9.1, which
+removes the YAML parser dependency and its `serde-saphyr`/`smallvec` 2.x chain
+from the lockfile. `pgtestkit` owns the privileged worker lifecycle through its
+sibling `pg_worker` binary, replacing the retired local worker and the
+in-process `postgresql_embedded` path.
 
-`pg-embed-setup-unpriv` 0.5 shared one derived data directory by default. From
-0.6 every process gets a directory of its own, which would make all 118
-PostgreSQL tests run `initdb` and exceed the nextest limit (see
-`leynos/pg-embed-setup-unpriv#306`). `worker_env_changes` in
-`tests/postgres/cluster/env_utils.rs` therefore sets `PG_DATA_DIR` and
-`PG_RUNTIME_DIR` to the `data` and `install` children of
-`<temp dir>/corbusier-pg-embed-<effective uid>`, before the bootstrap. The
-effective user ID keeps users on one host apart. A `PG_DATA_DIR` set by the
-caller wins and nothing is pinned; a caller's `PG_RUNTIME_DIR` is kept. Remove
-the pinning only if the crate gains a supported way to share a cluster across
-processes or the suite stops using one process per test.
+`tests/postgres/cluster` exposes the shared cluster through
+`pgtestkit::fixtures::shared_cluster_handle` on a scoped OS thread. The
+synchronous constructor builds and owns a runtime, so calling it on a dedicated
+thread keeps it clear of any active Tokio runtime. Each test cluster gets its
+own data directory under the user's pgtestkit root, while the PostgreSQL
+installation tree is shared; pgtestkit's setup lock serializes installation
+only, so tests run at the default nextest parallelism without a serial test
+group. There is no local `PG_DATA_DIR` or `PG_RUNTIME_DIR` pinning, port
+reservation, or stale-PID cleanup. Cross-process cluster sharing remains an
+upstream limitation
+(<https://github.com/leynos/pg-embed-setup-unpriv/issues/517>); each test
+process currently bootstraps its own cluster and creates its own template.
 
-The cluster fixtures no longer repair the installed time-zone data.
-`postgresql_archive` 0.22.0 (through `postgresql_embedded` 0.22.0 and
-pg-embed-setup-unpriv 0.7.0) extracts the bundle's hard-linked
-`share/timezone/UTC` alias, which earlier releases skipped, so a connection
-that sets `TimeZone=UTC` works on a fresh installation. `timezone_tests` holds
-that as a regression test through the public cluster fixture. The in-process
-`setup_postgres` path sets up and starts the server; the root worker path,
-`ManagedCluster::start_via_worker`, requests worker setup, then worker start,
-and then reads the selected port. Worker request execution belongs to
-`run_worker_operation` in `worker_helpers`; lifecycle ordering remains in
-`ManagedCluster`. The CI jobs install the matching `pg_worker` from
-pg-embed-setup-unpriv 0.7.0. `postgresql_embedded` reuses an installation that
-already exists without extracting it again, so a developer machine that holds
-an installation made by an older release (one that skipped the `UTC` alias)
-must delete that installation directory once; fresh installations, as in CI,
-are complete.
+Per-test isolation uses the library template helpers: `ensure_template` calls
+`ClusterHandle::ensure_template_exists` with the repository migrations, and
+each test clones a temporary database with
+`ClusterHandle::temporary_database_from_template`. The blocking
+`postgres`-client helpers in `pgtestkit` 0.9.1 cannot run on a Tokio worker
+thread, so tests call them through one shared `run_blocking` wrapper
+(`tokio::task::spawn_blocking`). The temporary-database guard starts a
+dedicated cleanup thread before creating the database and hands it to that
+thread from `Drop`, which waits for synchronous cleanup to finish. Both are
+interim adaptations to the missing async database API in upstream issue
+<https://github.com/leynos/pg-embed-setup-unpriv/issues/515>; remove them once
+that issue ships. The guard relies on the library's `Drop` implementation and
+does not call the consuming `drop_database` or `force_drop` methods.
+
+Worker and library versions are checked from `Cargo.lock` rather than assumed:
+
+- `make prepare-pg-worker` installs the pinned release archive with
+  `cargo binstall --strategies crate-meta-data,quick-install pgtestkit@<version>`
+  into an explicit install root (`PGTESTKIT_INSTALL_ROOT`, resolved from
+  `CARGO_INSTALL_ROOT`, then `CARGO_HOME`, then `~/.cargo`), which places both
+  `pgtestkit` and the matching `pg_worker` in that root's `bin` directory. It
+  writes `.pgtestkit-install` beside those installed binaries with format
+  version `2`, the locked version, and the SHA-256 digest of each binary, then
+  runs the check again. The stamp is therefore bound to what binstall
+  installed, not to whichever pair an earlier `PATH` directory happens to
+  shadow. Because `pg_worker` has no version query in 0.9.1
+  ([upstream #522](https://github.com/leynos/pg-embed-setup-unpriv/issues/522)),
+  that stamp records that both files came from the same release install.
+- `make check-pgtestkit-tools` verifies that `.pgtestkit-install` declares stamp
+  format `2`, that `pgtestkit --version` matches the locked version, that the
+  selected `pg_worker` is an executable sibling of `pgtestkit` (from
+  `PG_EMBEDDED_WORKER` or `PATH`), and that both binaries still match the
+  digests in the stamp. Format `2` rejects legacy stamps that an earlier recipe
+  could have written from a shadowing `PATH` pair, so `make prepare-pg-worker`
+  reinstalls instead of trusting them.
+- `make test` depends on `check-pgtestkit-tools` and passes the resolved
+  worker path to the test process through `PG_EMBEDDED_WORKER`. This stops the
+  library's lookup from preferring a stale `target/debug/pg_worker` beside the
+  test executable over the verified worker. CI caches the binaries, the install
+  stamp, and the PostgreSQL binary cache under a `pgtestkit-v2-...` key so a
+  repaired stamp can be saved, runs both make targets before coverage, and
+  never builds a worker from source.
+
+The embedded PostgreSQL installation is warmed through `PG_BINARY_CACHE_DIR`
+with `make warm-postgres`, which runs the `pgtestkit` setup binary against a
+throwaway runtime and data directory whose parent is made traversable for the
+unprivileged worker. The binary selection and runtime preflight are documented
+in the [pgtestkit users' guide](pgtestkit-users-guide.md). Ubuntu 24.04 is the
+supported CI image and requires `libxml2`, `libgssapi-krb5-2`, `libc-bin` and
+`tzdata`; current archives on Ubuntu 26.04 lack `libxml2.so.2` and fail the
+preflight. Diesel links against the system `libpq`, so CI also installs
+`libpq-dev`.
+
+The cluster fixtures continue to cover the time-zone regression: a connection
+that sets `TimeZone=UTC` succeeds on a fresh installation because the bundled
+time-zone data is extracted correctly. `timezone_tests` asserts this through
+the public cluster fixture without repairing any installed data.
 
 ## Dependency audit
 
@@ -698,15 +720,39 @@ The pytest modules that remain:
 - `workflow_loader.py` is the only parser. It refuses a mapping that declares a
   key twice, because PyYAML otherwise keeps the last value silently, and it
   reads `.yml` and `.yaml` in any case.
+- `workflow_loader_test.py` proves the strict loader against constructed
+  workflow files, including duplicate keys and upper-case extensions.
 - `workflow_reading.py` reads triggers as a scalar, a sequence or a mapping,
   under both the `on` string key and the boolean YAML 1.1 makes of it, and
   refuses a workflow declaring both; it also reads jobs, steps and calls.
+- `workflow_reading_test.py` proves those readings against constructed workflow
+  trees that exercise each accepted and refused shape.
+- `shared_actions_pin.py` reads every `leynos/shared-actions` reference and
+  call across the workflows.
 - `shared_actions_pin_test.py` requires every `leynos/shared-actions`
   reference, step or reusable workflow, to pin the same full commit SHA. The
   actions are developed together, so a tree pinning them at different commits
   runs a combination nobody has run. The owner and repository name are matched
   case-insensitively, as GitHub resolves them. A Dependabot group bump moves
   every reference together, so the rule costs nothing on that path.
+- `interrogate_gate_test.py` proves the docstring-coverage gate in `make lint`
+  keeps `interrogate` at a 100% threshold with a `MISSED`-row guard and that CI
+  installs `uv` before `make lint`.
+- `pgtestkit_fixture.py` copies the repository `Makefile` into a temporary
+  project and runs it with a stub `cargo` executable. `fixture_project`,
+  `run_make`, `write_shadow_pair`, `remove_shadow_pair`, `stamp_text`,
+  `write_executable` and `sha256` build the shadowing `PATH` pair, install-root
+  layout and format-2 stamp expectations.
+- `pgtestkit_tools_test.py` proves the `check-pgtestkit-tools`,
+  `prepare-pg-worker`, `test` and workflow-cache contracts against the
+  `Makefile` and both workflow files, including release-archive installation,
+  stamp verification, shadowed binaries and the supported Ubuntu image.
+- `pgtestkit_guards_test.py` proves fixture isolation from inherited install
+  and `CARGO` exports, worker selection during a combined
+  `make prepare-pg-worker test`, warm-up permissions and the empty-cache guard,
+  and tool-check rejection of external, mismatched and non-executable workers.
+
+`make test-workflow-contracts` runs these modules with the others.
 
 Each reading is proved against constructed trees in the `*_test.py` modules
 beside it. The contracts load no Rust and need only `uv`; the Makefile pins

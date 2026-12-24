@@ -33,7 +33,10 @@ concurrency:
 
 jobs:
   coverage-upload:
-    runs-on: ubuntu-latest
+    # pgtestkit's runtime preflight verifies the staged PostgreSQL binaries
+    # against Ubuntu 24.04's shared libraries; ubuntu-latest (26.04) lacks
+    # libxml2.so.2 and is unsupported by the current archives.
+    runs-on: ubuntu-24.04
     # The CodeScene token lives in this environment, whose deployment policy
     # admits `main` alone; the codescene environment contract holds it to
     # this job.
@@ -44,6 +47,7 @@ jobs:
       CARGO_TERM_COLOR: always
       BUILD_PROFILE: debug
       PG_EMBEDDED_WORKER: /home/runner/.cargo/bin/pg_worker
+      PG_BINARY_CACHE_DIR: /home/runner/.cache/pg-embedded/binaries
       OPENSSL_NO_VENDOR: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -57,24 +61,25 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: sudo apt-get update
-      - name: Install OpenSSL headers for CI verification
+      - name: Install OpenSSL and PostgreSQL development libraries for CI verification
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
-      - name: Cache pg_worker binary
-        id: cache-pg-worker
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config libpq-dev
+      - name: Cache pgtestkit binaries
+        id: cache-pgtestkit
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/.cargo/bin/pg_worker
-          key: pg-worker-0.7.0-${{ runner.os }}
+          path: |
+            ~/.cargo/bin/pgtestkit
+            ~/.cargo/bin/pg_worker
+            ~/.cargo/bin/.pgtestkit-install
+          key: pgtestkit-v2-${{ hashFiles('Cargo.lock') }}-${{ runner.os }}
       - name: Cache PostgreSQL binaries
         id: cache-pg-binaries
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: |
-            ~/.cache/postgresql_embedded
-            ~/.local/share/postgresql_embedded
+          path: ~/.cache/pg-embedded/binaries
           key: pg-binaries-${{ hashFiles('Cargo.lock') }}-${{ runner.os }}
           restore-keys: |
             pg-binaries-${{ runner.os }}-
@@ -82,10 +87,16 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get install -y --no-install-recommends tzdata
-          if [ ! -f ~/.cargo/bin/pg_worker ]; then
-            cargo install pg-embed-setup-unpriv@0.7.0 --locked
-          fi
+          sudo apt-get install -y --no-install-recommends \
+            libxml2 libgssapi-krb5-2 libc-bin tzdata
+      - name: Install pgtestkit and pg_worker
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make prepare-pg-worker
+      - name: Download the embedded PostgreSQL binaries
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make warm-postgres
       - name: Generate coverage
         env:
           RUSTFLAGS: -D warnings

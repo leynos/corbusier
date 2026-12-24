@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
     BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, postgres_cluster,
+    temporary_database_from_template,
 };
 
 type TestService = HookEngineService<
@@ -49,9 +50,12 @@ struct HookEngineTestContext {
 async fn setup_hook_engine_context(
     cluster: PostgresCluster,
 ) -> Result<HookEngineTestContext, BoxError> {
-    let db = cluster
-        .temporary_database_from_template(&format!("hook_engine_{}", Uuid::new_v4()), TEMPLATE_DB)
-        .await?;
+    let db = temporary_database_from_template(
+        cluster,
+        &format!("hook_engine_{}", Uuid::new_v4()),
+        TEMPLATE_DB,
+    )
+    .await?;
     let url = db.url().to_owned();
 
     let manager = ConnectionManager::<PgConnection>::new(url);
