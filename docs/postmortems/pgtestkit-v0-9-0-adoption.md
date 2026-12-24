@@ -946,9 +946,16 @@ injected-environment shared-cluster constructors, and repairs binary cache
 entries missing UTC time-zone files. The blocking database and
 temporary-database cleanup shims remain because upstream #515 is not part of
 v0.9.1. The v0.9.0 measurements above are the historical evidence of record for
-this branch; the root, interrupted-run, and benchmark results were not repeated
-on v0.9.1 and remain unverified, with the root check using a rootless user
-namespace and the benchmark not isolating worker overhead.
+this branch. The root check was repeated on v0.9.1 on 2026-12-24 through
+`podman unshare` against the current test binary: with the locked 0.9.1
+`pg_worker` and a warm copied `19.0.0` cache,
+`postgres::cluster::timezone_tests::postgres_connection_accepts_utc` passed 1
+test in 1.10 s. `ps` inside the namespace recorded the `pg_worker` and
+`postgres` processes as UID 65534 (`nobody`); after the run no `postgres` or
+`pg_worker` process remained, the cluster data directory was removed, and the
+shared install tree remained. The interrupted-run and benchmark results were
+not repeated on v0.9.1 and remain unverified, with the benchmark not isolating
+worker overhead.
 
 ## Related issues and closure
 
