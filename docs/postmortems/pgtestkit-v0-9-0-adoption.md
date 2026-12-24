@@ -179,9 +179,11 @@ Gaps, ambiguities, and documentation findings:
 - `pg_worker --version` is not usable in v0.9.0 (#522), so consumers cannot
   compare the worker's version directly. Sibling-binary checking has to be
   documented, or a version query added.
-- The setup-only CLI is documented as not starting a server, but its dependency
-  on a discoverable `pg_worker` and the quality of the missing-worker hint are
-  tracked separately in #526.
+- The setup-only CLI is documented as not starting a server, but its setup
+  lifecycle still requires `pg_worker`; unprivileged preparation can succeed
+  without a worker and then fail at the lifecycle, while root preparation
+  requires one up front. The missing-worker hint quality is tracked separately
+  in #526.
 - The supported-host table marks Ubuntu 26.04 unsupported with "None
   available", while the known gap is archive-version specific and newer
   archives bundle `libxml2.so.2` (#534). CI pins Ubuntu 24.04 for now.
@@ -572,7 +574,8 @@ Boundaries that constrained the design:
   install the worker. Version alignment is awkward because `pg_worker` has no
   version query, which forced the sibling-directory check described in
   [upstream #522](https://github.com/leynos/pg-embed-setup-unpriv/issues/522).
-  The setup-only CLI's hidden worker requirement is another ergonomic rough edge
+  The setup-only CLI's worker requirement at the setup lifecycle, rather than
+  at unprivileged preparation, is another ergonomic rough edge
   ([upstream #526](https://github.com/leynos/pg-embed-setup-unpriv/issues/526)).
 - **Connecting.** `connection().database_url(name)` produces URLs accepted by
   both Diesel and the blocking `postgres` client; metadata accessors and the
@@ -718,9 +721,9 @@ that are not visible from the primary API signatures:
 - Worker version alignment relies on `pgtestkit --version`, sibling checking,
   and the install stamp's binary digests until #522 provides a worker version
   query.
-- The warm-up target uses the setup-only CLI, which currently requires a
-  worker even though it does not start a server (#526); it therefore depends on
-  `check-pgtestkit-tools` first.
+- The warm-up target uses the setup-only CLI, which requires a worker for its
+  setup lifecycle even though it does not start a server (#526); it therefore
+  depends on `check-pgtestkit-tools` first.
 - Root privilege execution was exercised only through a rootless user
   namespace (`podman unshare`), which reaches pgtestkit's root-to-`nobody`
   branch; a host-wide root login was not available on the uid-1000 development
@@ -842,24 +845,39 @@ direction, and the tracking issue.
 
 ### #526 and #520: worker requirements for setup-only CLI and non-inherited PATH
 
-- **Observed problem:** The setup-only `pgtestkit` CLI does not start a server
-  but requires `pg_worker`; the guide's prerequisite says to keep the worker on
-  `PATH` or set `PG_EMBEDDED_WORKER`, but does not cover environments where a
-  non-login launcher does not inherit `PATH` and the missing-worker diagnostic
-  is not actionable.
+- **Observed problem:** The setup-only `pgtestkit` CLI does not start a server,
+  yet its setup lifecycle requires `pg_worker`. Preparation differs by
+  privilege: unprivileged preparation selects in-process mode and can succeed
+  without a worker, whereas root preparation on platforms that support
+  privilege dropping reports a missing worker up front. When no worker is
+  found, the diagnostic depends on that path, and the guide's prerequisite does
+  not cover non-login launchers that do not inherit `PATH` or make the
+  missing-worker hint actionable.
 - **Evidence:** The release archive supplies `pg_worker`; this repository's
-  warm target runs `check-pgtestkit-tools` first and CI installs both binaries
-  into the same `~/.cargo/bin` directory. The upstream guide's CLI section notes
-  `run()` prepares the installation but does not spell out the worker
-  requirement and failure hint.
+  warm target runs `check-pgtestkit-tools` first, which separately requires an
+  executable sibling `pg_worker` in the setup binary's resolved directory, and
+  CI installs both binaries into the same `~/.cargo/bin` directory. The
+  upstream guide's CLI section notes `run()` prepares the installation but does
+  not spell out the lifecycle worker requirement and failure hint. Source
+  inspection of v0.9.0 and v0.9.1 shows `determine_execution_mode` requires a
+  worker for root preparation on platforms that support privilege dropping and
+  selects in-process mode for unprivileged preparation without one;
+  `setup_postgres_only` then calls `require_worker`, which rejects in-process
+  mode when a lifecycle operation runs. Running the v0.9.1 CLI as an
+  unprivileged user with a stripped `PATH` reports the lifecycle
+  `pg_worker binary not found` error, which says that every cluster lifecycle
+  operation requires a worker.
 - **Affected surface:** `pgtestkit` CLI, troubleshooting documentation, and
   worker discovery.
-- **Minimal reproduction:** As root, run `pgtestkit` with no
-  `PG_EMBEDDED_WORKER` and no `pg_worker` on a stripped `PATH`. The setup-only
-  CLI then reports the missing worker. As an unprivileged user, the same
-  command does not report the missing-worker error.
+- **Minimal reproduction:** As root on a platform that supports privilege
+  dropping, run `pgtestkit` with no `PG_EMBEDDED_WORKER` and no `pg_worker` on
+  a stripped `PATH`; preparation reports the missing-worker error. As an
+  unprivileged user, the same command passes preparation and then reports the
+  lifecycle `pg_worker binary not found` error. Starting a server later
+  requires a worker in either mode.
 - **Impact and priority:** Low documentation/ergonomics.
-- **Non-overfit direction:** Document the CLI's worker requirement and the
+- **Non-overfit direction:** Document the CLI's lifecycle worker requirement,
+  the root-versus-unprivileged preparation distinction, and the
   non-inherited-PATH setup (or make the CLI avoid the worker when no lifecycle
   operation is needed) and improve the missing-worker error.
 - **Tracking:** <https://github.com/leynos/pg-embed-setup-unpriv/issues/526>
@@ -927,9 +945,10 @@ configuration parser, which drops `serde-saphyr` and `smallvec` 2.x from
 injected-environment shared-cluster constructors, and repairs binary cache
 entries missing UTC time-zone files. The blocking database and
 temporary-database cleanup shims remain because upstream #515 is not part of
-v0.9.1. The root, interrupted-run, and benchmark results above were not
-repeated on v0.9.1 and remain unverified for this branch; the root check used a
-rootless user namespace and the benchmark did not isolate worker overhead.
+v0.9.1. The v0.9.0 measurements above are the historical evidence of record for
+this branch; the root, interrupted-run, and benchmark results were not repeated
+on v0.9.1 and remain unverified, with the root check using a rootless user
+namespace and the benchmark not isolating worker overhead.
 
 ## Related issues and closure
 
