@@ -854,9 +854,10 @@ direction, and the tracking issue.
   requirement and failure hint.
 - **Affected surface:** `pgtestkit` CLI, troubleshooting documentation, and
   worker discovery.
-- **Minimal reproduction:** Run `pgtestkit` with a `PG_EMBEDDED_WORKER` path
-  outside the setup binary's directory or with no worker discoverable in a
-  stripped `PATH`.
+- **Minimal reproduction:** As root, run `pgtestkit` with no
+  `PG_EMBEDDED_WORKER` and no `pg_worker` on a stripped `PATH`. The setup-only
+  CLI then reports the missing worker. As an unprivileged user, the same
+  command does not report the missing-worker error.
 - **Impact and priority:** Low documentation/ergonomics.
 - **Non-overfit direction:** Document the CLI's worker requirement and the
   non-inherited-PATH setup (or make the CLI avoid the worker when no lifecycle

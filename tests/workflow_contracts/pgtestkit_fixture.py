@@ -42,7 +42,11 @@ if [ "$1" = "--version" ]; then
     exit 0
 fi
 if [ -n "${PGTESTKIT_TEST_MODE_CAPTURE:-}" ] && [ -n "${PG_RUNTIME_DIR:-}" ]; then
-    stat -c '%a' "$(dirname "$PG_RUNTIME_DIR")" > "$PGTESTKIT_TEST_MODE_CAPTURE"
+    parent="$(dirname "$PG_RUNTIME_DIR")"
+    if ! mode="$(stat -c '%a' "$parent" 2>/dev/null)"; then
+        mode="$(stat -f '%Lp' "$parent")"
+    fi
+    printf '%s\\n' "$mode" > "$PGTESTKIT_TEST_MODE_CAPTURE"
 fi
 if [ -n "${PGTESTKIT_WARM_POPULATE:-}" ]; then
     mkdir -p "$PG_BINARY_CACHE_DIR"

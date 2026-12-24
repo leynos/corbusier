@@ -720,15 +720,39 @@ The pytest modules that remain:
 - `workflow_loader.py` is the only parser. It refuses a mapping that declares a
   key twice, because PyYAML otherwise keeps the last value silently, and it
   reads `.yml` and `.yaml` in any case.
+- `workflow_loader_test.py` proves the strict loader against constructed
+  workflow files, including duplicate keys and upper-case extensions.
 - `workflow_reading.py` reads triggers as a scalar, a sequence or a mapping,
   under both the `on` string key and the boolean YAML 1.1 makes of it, and
   refuses a workflow declaring both; it also reads jobs, steps and calls.
+- `workflow_reading_test.py` proves those readings against constructed workflow
+  trees that exercise each accepted and refused shape.
+- `shared_actions_pin.py` reads every `leynos/shared-actions` reference and
+  call across the workflows.
 - `shared_actions_pin_test.py` requires every `leynos/shared-actions`
   reference, step or reusable workflow, to pin the same full commit SHA. The
   actions are developed together, so a tree pinning them at different commits
   runs a combination nobody has run. The owner and repository name are matched
   case-insensitively, as GitHub resolves them. A Dependabot group bump moves
   every reference together, so the rule costs nothing on that path.
+- `interrogate_gate_test.py` proves the docstring-coverage gate in `make lint`
+  keeps `interrogate` at a 100% threshold with a `MISSED`-row guard and that CI
+  installs `uv` before `make lint`.
+- `pgtestkit_fixture.py` copies the repository `Makefile` into a temporary
+  project and runs it with a stub `cargo` executable. `fixture_project`,
+  `run_make`, `write_shadow_pair`, `remove_shadow_pair`, `stamp_text`,
+  `write_executable` and `sha256` build the shadowing `PATH` pair, install-root
+  layout and format-2 stamp expectations.
+- `pgtestkit_tools_test.py` proves the `check-pgtestkit-tools`,
+  `prepare-pg-worker`, `test` and workflow-cache contracts against the
+  `Makefile` and both workflow files, including release-archive installation,
+  stamp verification, shadowed binaries and the supported Ubuntu image.
+- `pgtestkit_guards_test.py` proves fixture isolation from inherited install
+  and `CARGO` exports, worker selection during a combined
+  `make prepare-pg-worker test`, warm-up permissions and the empty-cache guard,
+  and tool-check rejection of external, mismatched and non-executable workers.
+
+`make test-workflow-contracts` runs these modules with the others.
 
 Each reading is proved against constructed trees in the `*_test.py` modules
 beside it. The contracts load no Rust and need only `uv`; the Makefile pins

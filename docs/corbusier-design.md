@@ -2182,7 +2182,6 @@ Table 3.3.1-1: Core dependencies.
 | diesel       | 2.3.5   | Database ORM (with r2d2 pooling)             | crates.io |
 | bytes        | 1.10.1  | Byte buffer utilities                        | crates.io |
 | object_store | 0.12.0  | Object storage abstraction                   | crates.io |
-| cap-std      | 3.4.5   | Capability-based filesystem                  | crates.io |
 | futures      | 0.3.31  | Async utilities / combinators                | crates.io |
 | tokio        | 1.49.0  | Async runtime                                | crates.io |
 | tracing      | 0.1.41  | Application diagnostics / structured logging | crates.io |
@@ -2199,15 +2198,15 @@ MCP protocol support will require additional dependencies when implemented:
 
 #### 3.3.3 Development and Testing Dependencies
 
-<!-- markdownlint-disable MD058 -->
 Table 3.3.3-1: Development and testing dependencies.
+
 | Crate     | Version | Purpose                       | Registry  |
 | --------- | ------- | ----------------------------- | --------- |
 | rstest    | 0.26.1  | Parameterized test fixtures   | crates.io |
 | mockall   | 0.14.0  | Mock generation               | crates.io |
 | eyre      | 0.6.12  | Error reporting for tests     | crates.io |
+| cap-std   | 4.0.0   | Capability-based filesystem   | crates.io |
 | pgtestkit | 0.9.1   | Embedded PostgreSQL for tests | crates.io |
-<!-- markdownlint-enable MD058 -->
 
 #### 3.3.4 Version Management Strategy
 
