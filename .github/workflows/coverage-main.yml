@@ -54,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/setup-rust@705e71b7d83d14971184cd0184cc3e3eccf904b6
         with:
           install-mold: 'true'
       - name: Refresh apt package index
@@ -101,7 +101,7 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
           GITHUB_TOKEN: ${{ github.token }}
-        uses: leynos/shared-actions/.github/actions/generate-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/generate-coverage@705e71b7d83d14971184cd0184cc3e3eccf904b6
         with:
           output-path: lcov.info
           format: lcov
@@ -122,7 +122,7 @@ jobs:
         # a5765019 is the floor: from it the uploader selects the CodeScene
         # CLI from a committed manifest and refuses `installer-checksum`.
         # Earlier revisions install "latest", which no longer resolves.
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@705e71b7d83d14971184cd0184cc3e3eccf904b6
         with:
           format: lcov
           # Stated rather than left to the action's default: this being the
