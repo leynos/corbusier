@@ -74,9 +74,9 @@ camino = "1.2.2"
 cap-std = { version = "4.0.0", features = ["fs_utf8"] }
 corbusier = { path = ".", features = ["test-support"] }
 rstest = "0.27.0"
-rstest-bdd = "0.5.0"
+rstest-bdd = "0.6.0"
 toml = "1.1.8"
-rstest-bdd-macros = { version = "0.5.0", features = ["strict-compile-time-validation"] }
+rstest-bdd-macros = { version = "0.6.0", features = ["strict-compile-time-validation"] }
 mockall = "0.15.0"
 eyre = "0.6.12"
 # Embedded PostgreSQL test harness; the matching `pg_worker` binary is
