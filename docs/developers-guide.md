@@ -288,6 +288,11 @@ Tests that call `axe(container)` and then
 `expect(results).toHaveNoViolations()` rely on this setup file being listed in
 the accessibility Vitest configuration's `setupFiles`.
 
+For route tests, pass a gateway to `renderApp` to exercise transport failures.
+The default uses the in-memory fixture. Wait for the expected heading or alert
+before scanning. Playwright task flows call `expectAccessiblePage` from
+`tests/utils/browser-axe.ts` with the same rules as Vitest.
+
 ## The build standard
 
 Development, test, lint, and typecheck builds use the parallel `rustc` frontend

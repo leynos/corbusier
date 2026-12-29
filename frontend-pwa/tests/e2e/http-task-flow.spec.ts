@@ -5,6 +5,7 @@
  * HTTP gateway and renders the returned task or mapped error state.
  */
 import { expect, test } from '@playwright/test';
+import { expectAccessiblePage } from '../utils/browser-axe';
 
 const taskEnvelope = `{
   "data": {
@@ -126,4 +127,5 @@ test('shows the error state for a malformed successful HTTP response', async ({
   await expect(page.getByRole('alert')).toHaveText(
     'Something went wrong loading the task.',
   );
+  await expectAccessiblePage(page);
 });
