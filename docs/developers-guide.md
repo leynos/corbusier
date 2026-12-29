@@ -1,20 +1,21 @@
-# Developer's Guide
+# Developer's guide
 
-This guide collects the main documents for contributors working on Whitaker.
+Start with the [Corbusier user's guide](users-guide.md) to understand how the
+platform coordinates agents and tasks. For a change to Corbusier, use the
+following references.
 
-Start here:
-
-- [Whitaker user's guide](whitaker-users-guide.md) for installation and
-  consumer-facing configuration
-- [User's guide](users-guide.md) for the broader Corbusier project context
-- [Documentation style guide](documentation-style-guide.md) for Markdown
-  conventions used in this repository
-- [Roadmap](roadmap.md) for current delivery sequencing and scope
-
-For architecture and implementation details, read the relevant ADRs and
-execplans under [`docs/`](.).
+- The [repository layout](repository-layout.md) maps directories to their
+  responsibilities.
+- The [documentation index](contents.md) points to design documents and
+  architectural decisions.
+- The [roadmap](roadmap.md) identifies planned work and dependencies.
+- The [documentation style guide](documentation-style-guide.md) covers
+  Markdown conventions.
 
 ## Tooling
+
+The [Whitaker user's guide](whitaker-users-guide.md) covers installation and
+configuration of the Rust lints used by Corbusier.
 
 ## Maintainer requirements
 

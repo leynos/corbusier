@@ -11,6 +11,12 @@ everything, Corbusier owns the workflow—managing conversations, tools, safety
 policies, and version control—while different AI backends handle what they do
 best.
 
+For a first contribution, use the
+[repository layout](docs/repository-layout.md) to locate the relevant code and
+the [documentation index](docs/contents.md) to find its design records. The
+[developer’s guide](docs/developers-guide.md) explains how to check changes
+locally.
+
 ## The Big Picture
 
 Orchestrating multiple AI agents is hard. Each one speaks a different language,
