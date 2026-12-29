@@ -1,5 +1,8 @@
 /**
  * @file Unit tests for the `TaskDetailCard` presentational component.
+ *
+ * `make frontend-typecheck` checks these JSX props against the component
+ * signature with strict TypeScript. Rust trybuild cannot check TSX.
  */
 import { render, screen } from '@testing-library/react';
 
@@ -29,12 +32,11 @@ const baseTask: Task = {
 };
 
 function renderCard(task: Task = baseTask) {
-  const { container } = render(
+  render(
     <I18nProvider>
       <TaskDetailCard task={task} />
     </I18nProvider>,
   );
-  return { container };
 }
 
 describe('TaskDetailCard', () => {
@@ -72,19 +74,31 @@ describe('TaskDetailCard', () => {
     expect(screen.queryByText('Description')).not.toBeInTheDocument();
   });
 
-  it('renders all expected meta labels', () => {
+  it('pairs each metadata term with its value', () => {
     renderCard();
 
-    for (const label of ['Task ID', 'Origin', 'Created', 'Updated']) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+    const metadata = {
+      'Task ID': baseTask.id,
+      Origin: 'github/acme/widgets/#42',
+      Created: '8 Apr 2026, 12:00',
+      Updated: '8 Apr 2026, 13:00',
+      'Branch reference': 'No branch linked yet.',
+      'Pull request reference': 'No pull request linked yet.',
+    };
+    for (const [label, value] of Object.entries(metadata)) {
+      const term = screen.getByText(label, { selector: 'dt' });
+      const definition = term.nextElementSibling;
+      expect(definition?.tagName).toBe('DD');
+      expect(definition).toHaveTextContent(value);
     }
   });
 
-  it('matches the expected rendered structure for the base task', () => {
-    const { container } = renderCard();
+  it('shows the draft state and description heading', () => {
+    renderCard();
 
-    expect(container.firstElementChild?.innerHTML).toMatchInlineSnapshot(
-      `"<div class="task-detail__header"><div class="task-detail__summary"><p class="task-detail__eyebrow">Task detail</p><h2 class="task-detail__title">Fix login flow</h2><p class="task-detail__origin">github/acme/widgets/#42</p></div><span class="status-pill" data-tone="steady">Draft</span></div><dl class="task-detail__meta-grid"><div class="task-detail__meta-item"><dt class="task-detail__meta-label">Task ID</dt><dd class="task-detail__meta-value">aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee</dd></div><div class="task-detail__meta-item"><dt class="task-detail__meta-label">Origin</dt><dd class="task-detail__meta-value">github/acme/widgets/#42</dd></div><div class="task-detail__meta-item"><dt class="task-detail__meta-label">Created</dt><dd class="task-detail__meta-value">8 Apr 2026, 12:00</dd></div><div class="task-detail__meta-item"><dt class="task-detail__meta-label">Updated</dt><dd class="task-detail__meta-value">8 Apr 2026, 13:00</dd></div><div class="task-detail__meta-item"><dt class="task-detail__meta-label">Branch reference</dt><dd class="task-detail__meta-value">No branch linked yet. Live association lands in roadmap item 4.4.4.</dd></div><div class="task-detail__meta-item"><dt class="task-detail__meta-label">Pull request reference</dt><dd class="task-detail__meta-value">No pull request linked yet. Live association lands in roadmap item 4.4.4.</dd></div></dl><div class="task-detail__description"><h3 class="task-detail__description-title">Description</h3><p class="task-detail__description-body">A brief description.</p></div>"`,
-    );
+    expect(screen.getByText('Draft')).toHaveAttribute('data-tone', 'steady');
+    expect(
+      screen.getByRole('heading', { name: 'Description', level: 3 }),
+    ).toBeInTheDocument();
   });
 });
