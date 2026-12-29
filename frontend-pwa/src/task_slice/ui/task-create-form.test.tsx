@@ -87,10 +87,18 @@ describe('TaskCreateForm', () => {
   });
 
   it('displays a field validation error when provided', () => {
-    renderForm({ errors: { repository: 'Use the format owner/repository.' } });
+    renderForm({
+      errors: {
+        repository: 'task.form.error.repository',
+        provider: 'task.form.error.provider',
+      },
+    });
 
     expect(
-      screen.getByText('Use the format owner/repository.'),
+      screen.getByText('Choose a supported provider.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Use the repository format owner/repository.'),
     ).toBeInTheDocument();
   });
 

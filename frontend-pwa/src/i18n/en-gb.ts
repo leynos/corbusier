@@ -15,6 +15,10 @@ export const enGbMessages = {
   'task.create.title': 'Create task from issue metadata',
   'task.create.description':
     'This fixture-backed slice mirrors the live task contract without coupling to backend auth or mutations yet.',
+  'task.form.error.provider': 'Choose a supported provider.',
+  'task.form.error.repository': 'Use the repository format owner/repository.',
+  'task.form.error.issueNumber': 'Issue number must be a positive integer.',
+  'task.form.error.title': 'Title is required.',
   'task.form.provider': 'Provider',
   'task.form.provider.github': 'GitHub',
   'task.form.provider.gitlab': 'GitLab',

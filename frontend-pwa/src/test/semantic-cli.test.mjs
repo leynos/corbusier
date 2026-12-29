@@ -25,6 +25,14 @@ let fixtureRoot;
 function runScript(name) {
   const script = path.join(fixtureRoot, 'scripts', name);
   copyFileSync(path.join(frontendRoot, 'scripts', name), script);
+  if (name === 'check-hardcoded-strings.ts') {
+    for (const helper of ['hardcoded-directives.ts', 'validation-message.ts']) {
+      copyFileSync(
+        path.join(frontendRoot, 'scripts', helper),
+        path.join(fixtureRoot, 'scripts', helper),
+      );
+    }
+  }
   const result = spawnSync('bun', [script], {
     cwd: fixtureRoot,
     encoding: 'utf8',
@@ -60,6 +68,19 @@ describe('semantic lint commands', () => {
       path.join(fixtureRoot, 'node_modules'),
       'junction',
     );
+  });
+
+  it('distinguishes validation prose from message keys in TypeScript', () => {
+    writeConfig({});
+    writeFileSync(
+      path.join(fixtureRoot, 'src', 'form.ts'),
+      "errors.title = 'Title is required.'; errors.provider = 'task.form.error.provider';",
+    );
+    const result = runScript('check-hardcoded-strings.ts');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('form.ts:1:');
+    expect(result.stderr).toContain('Title is required.');
+    expect(result.stderr).not.toContain('task.form.error.provider');
   });
 
   afterEach(() => {
@@ -132,6 +153,17 @@ describe('semantic lint commands', () => {
     const result = runScript('find-near-duplicate-classes.ts');
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('nearDuplicateClasses');
+  });
+
+  it('checks static expressions outside ignored JSX regions', () => {
+    writeConfig({});
+    writeComponent(
+      '<><pre>Example</pre><code title="Sample" /><div data-i18n-ignore>Ignored</div><button title={`Visible`} /><span title={dynamic} /></>',
+    );
+    const result = runScript('check-hardcoded-strings.ts');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Visible');
+    expect(result.stderr).toContain('1 hard-coded string found');
   });
 
   it('uses default user-facing attributes when the configured list is empty', () => {
