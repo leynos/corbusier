@@ -1,7 +1,9 @@
 //! Shared test helpers for `PostgreSQL` integration tests.
 
-pub use super::cluster::{BoxError, PostgresCluster, postgres_cluster};
-use super::cluster::{ManagedCluster, TemporaryDatabase};
+pub use super::cluster::{
+    BoxError, PostgresCluster, TemporaryDatabase, postgres_cluster, run_blocking,
+    temporary_database_from_template,
+};
 use super::migrations::MIGRATIONS;
 use corbusier::context::{RequestContext, TenantId};
 use corbusier::message::{
@@ -38,27 +40,21 @@ pub fn test_request_context() -> RequestContext {
 
 /// Ensures the template database exists with the schema applied.
 ///
+/// The blocking `pgtestkit` template helper runs on the shared blocking
+/// wrapper so it is safe to await from async tests.
+///
 /// # Errors
 ///
 /// Returns an error if template creation or migration fails.
-pub async fn ensure_template(cluster: &ManagedCluster) -> Result<(), BoxError> {
-    let connection = cluster.connection();
-    cluster
-        .ensure_template_exists(TEMPLATE_DB, move |db_name| {
-            apply_migrations(&connection.database_url(&db_name))
-        })
-        .await
-}
-
-/// Applies all schema migrations to the database at the given URL.
-///
-/// This is a blocking operation that should be called from `spawn_blocking`
-/// or a synchronous context.
-/// Converts any `std::error::Error + Send + Sync` into a `BoxError`.
-fn map_box<T, E: std::error::Error + Send + Sync + 'static>(
-    result: Result<T, E>,
-) -> Result<T, BoxError> {
-    result.map_err(|err| Box::new(err) as BoxError)
+pub async fn ensure_template(cluster: PostgresCluster) -> Result<(), BoxError> {
+    run_blocking(move || {
+        cluster
+            .ensure_template_exists(TEMPLATE_DB, |db_name| {
+                apply_migrations(&cluster.connection().database_url(db_name))
+            })
+            .map_err(|err| Box::new(err) as BoxError)
+    })
+    .await
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -66,22 +62,16 @@ fn map_box<T, E: std::error::Error + Send + Sync + 'static>(
 struct MigrationError {
     label: &'static str,
     #[source]
-    source: BoxError,
+    source: diesel::result::Error,
 }
 
-fn execute_migration(
-    conn: &mut PgConnection,
-    label: &'static str,
-    sql: &'static str,
-) -> Result<(), BoxError> {
-    map_box(conn.batch_execute(sql))
-        .map_err(|source| Box::new(MigrationError { label, source }) as BoxError)
-}
-
-fn apply_migrations(url: &str) -> Result<(), BoxError> {
-    let mut conn = map_box(PgConnection::establish(url))?;
+fn apply_migrations(url: &str) -> pgtestkit::BootstrapResult<()> {
+    let mut conn = PgConnection::establish(url)
+        .map_err(|err| pgtestkit::BootstrapError::from(eyre::Report::new(err)))?;
     for (label, sql) in MIGRATIONS {
-        execute_migration(&mut conn, label, sql)?;
+        conn.batch_execute(sql).map_err(|source| {
+            pgtestkit::BootstrapError::from(eyre::Report::new(MigrationError { label, source }))
+        })?;
     }
     Ok(())
 }
@@ -108,11 +98,11 @@ pub fn build_pool(
 ///
 /// Returns an error if database creation or repository setup fails.
 pub async fn setup_repository(
-    cluster: &'static ManagedCluster,
+    cluster: PostgresCluster,
 ) -> Result<(TemporaryDatabase, PostgresMessageRepository), BoxError> {
-    let temp_db = cluster
-        .temporary_database_from_template(&format!("test_{}", Uuid::new_v4()), TEMPLATE_DB)
-        .await?;
+    let temp_db =
+        temporary_database_from_template(cluster, &format!("test_{}", Uuid::new_v4()), TEMPLATE_DB)
+            .await?;
 
     let pool = build_pool(temp_db.url(), 1)?;
 
@@ -122,15 +112,17 @@ pub async fn setup_repository(
 
 /// Prepared repository context for tests that need database access.
 ///
-/// This composite struct bundles the cluster, temporary database, and repository
-/// together after performing template setup.
+/// This composite struct bundles the cluster, repository, and temporary
+/// database together after performing template setup. The temporary database is
+/// declared last so the repository's connection pool drops before the database
+/// is removed.
 pub struct PreparedRepo {
     /// Reference to the shared cluster.
     pub cluster: PostgresCluster,
-    /// Temporary database created from the template.
-    pub temp_db: TemporaryDatabase,
     /// Repository for message operations.
     pub repo: PostgresMessageRepository,
+    /// Temporary database created from the template.
+    pub temp_db: TemporaryDatabase,
 }
 
 /// Creates a fully prepared repository context with template setup complete.
@@ -150,8 +142,8 @@ pub async fn prepared_repo(
     let (temp_db, repo) = setup_repository(cluster).await?;
     Ok(PreparedRepo {
         cluster,
-        temp_db,
         repo,
+        temp_db,
     })
 }
 
@@ -188,7 +180,7 @@ pub struct RoleResult {
 ///
 /// Returns an error if connection or insert fails.
 pub async fn insert_conversation(
-    cluster: &ManagedCluster,
+    cluster: PostgresCluster,
     db_name: &str,
     conv_id: ConversationId,
     ctx: &RequestContext,
@@ -197,7 +189,7 @@ pub async fn insert_conversation(
     let conv_uuid = conv_id.into_inner();
     let tenant_id = ctx.tenant_id();
 
-    tokio::task::spawn_blocking(move || {
+    run_blocking(move || {
         let mut conn = PgConnection::establish(&url).map_err(|e| Box::new(e) as BoxError)?;
         ensure_tenant_exists(&mut conn, tenant_id)?;
         diesel::sql_query(concat!(
@@ -211,7 +203,6 @@ pub async fn insert_conversation(
         Ok(())
     })
     .await
-    .map_err(|e| Box::new(e) as BoxError)?
 }
 
 fn ensure_tenant_exists(conn: &mut PgConnection, tenant_id: TenantId) -> Result<(), BoxError> {
@@ -255,13 +246,13 @@ pub struct AuditLogRow {
 ///
 /// Returns an error if connection or query fails.
 pub async fn fetch_audit_log_for_message(
-    cluster: &ManagedCluster,
+    cluster: PostgresCluster,
     db_name: &str,
     message_id: uuid::Uuid,
 ) -> Result<Option<AuditLogRow>, BoxError> {
     let url = cluster.connection().database_url(db_name);
 
-    tokio::task::spawn_blocking(move || {
+    run_blocking(move || {
         let mut conn = PgConnection::establish(&url).map_err(|e| Box::new(e) as BoxError)?;
         match diesel::sql_query(concat!(
             "SELECT id, table_name, operation, row_id, correlation_id, causation_id, ",
@@ -277,5 +268,4 @@ pub async fn fetch_audit_log_for_message(
         }
     })
     .await
-    .map_err(|e| Box::new(e) as BoxError)?
 }

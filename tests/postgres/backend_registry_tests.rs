@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
     BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, other_tenant_ctx, postgres_cluster,
-    test_request_context,
+    temporary_database_from_template, test_request_context,
 };
 
 type TestService = BackendRegistryService<PostgresBackendRegistry, DefaultClock>;
@@ -28,9 +28,12 @@ struct BackendTestContext {
 }
 
 async fn setup_backend_context(cluster: PostgresCluster) -> Result<BackendTestContext, BoxError> {
-    let db = cluster
-        .temporary_database_from_template(&format!("backend_{}", Uuid::new_v4()), TEMPLATE_DB)
-        .await?;
+    let db = temporary_database_from_template(
+        cluster,
+        &format!("backend_{}", Uuid::new_v4()),
+        TEMPLATE_DB,
+    )
+    .await?;
     let url = db.url().to_owned();
 
     let manager = ConnectionManager::<PgConnection>::new(url);

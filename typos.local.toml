@@ -1,0 +1,23 @@
+# Repository-specific identifiers, quotations and deliberate fixtures.
+
+schema = 1
+
+[oxford]
+stems = []
+
+[words]
+accepted = [
+    "ANALYZE", # PostgreSQL EXPLAIN option.
+    "BA",       # Mermaid identifier for Block Actions.
+    "RTO",      # Recovery Time Objective abbreviation.
+]
+
+[words.corrections]
+
+[patterns]
+ignore = [
+    "`[^`\\n]+`", # Inline code spans contain API identifiers, not prose.
+]
+
+[files]
+exclude = []

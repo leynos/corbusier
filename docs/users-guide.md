@@ -606,8 +606,8 @@ having Vite proxy `/api/*` requests to the backend and inject the
 local preview plus browser-path testing before the production browser-auth
 model is settled.
 
-For installation conventions and consumer-facing configuration guidance, see
-the [Whitaker user's guide](./whitaker-users-guide.md).
+For installation conventions and consumer-facing configuration guidance, see the
+[Whitaker user's guide](./whitaker-users-guide.md).
 
 The development server listens on `http://127.0.0.1:4173`.
 
@@ -983,3 +983,29 @@ async fn execute_orchestrated_turn() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+### Build standard
+
+Development builds (`make test`, `make lint`, `make typecheck` and the debug
+build) use the parallel `rustc` frontend (`-Zthreads=8`) and, on Linux, the
+`mold` linker. Install `mold` before building on Linux: the configuration names
+it, so a build without it fails at link time.
+
+The flags live in `.cargo/config.toml`, but Cargo applies exactly one
+`rustflags` source and an assigned `RUSTFLAGS` replaces every configuration
+source. The Makefile therefore restates the flags in each recipe and keeps any
+`RUSTFLAGS` already in the environment, appending the standard flags after it.
+Two builds are held out deliberately. The coverage build assigns its own flags,
+because a measurement should not depend on the fast flags. `make release` keeps
+the environment's `RUSTFLAGS` and names neither fast flag, so a shipped
+artefact links with the platform linker. A bare `cargo build --release` takes
+the configuration's flags unless `RUSTFLAGS` is assigned, for example
+`RUSTFLAGS="" cargo build --release`.
+
+LLVM is the default code generator, and Cranelift is disabled and opt-in only:
+the Cranelift selection in `.cargo/config.toml` is commented out. Review is due
+14 May 2027 under
+[concordat ADR-0004](https://github.com/leynos/concordat/blob/main/docs/adrs/adr-0004-cranelift-is-not-part-of-the-rust-build-standard.md).
+The coverage action clears inherited backend overrides and forces LLVM when
+Cranelift is selected, because instrumentation needs LLVM. See
+[ADR 012](adrs/adr-0012-rust-build-standard.md) for the reasoning.

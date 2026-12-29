@@ -1,5 +1,8 @@
 # Corbusier
 
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](
+https://deepwiki.com/leynos/corbusier)
+
 **The "best room," not the smartest agent.**
 
 Corbusier is an AI agent orchestration platform that lets multiple specialized
@@ -82,6 +85,11 @@ to dive into the design and roadmap:
 - PostgreSQL 15+ if you plan to run the `PostgreSQL`-backed adapters or apply
   the tenant-schema migrations. The current schema uses
   `ON DELETE SET NULL (column_name)`, which requires `PostgreSQL` 15 or newer.
+- `make fmt` and `make check-fmt` run `mdtablefix` (version 0.6.1, the same
+  release CI installs); install it once with
+  `cargo install --locked mdtablefix --version 0.6.1`. `make fmt` also runs
+  `markdownlint-cli2`, which CI provides through its GitHub action; locally
+  install it with `bun install -g markdownlint-cli2` (or `npm install -g`).
 
 ### Building and Testing
 
@@ -91,6 +99,9 @@ make fmt
 
 # Run linter (cargo doc, Clippy, and Whitaker)
 make lint
+
+# Check Markdown and en-GB-oxendict spelling
+make markdownlint
 
 # Run tests (includes PostgreSQL integration tests)
 make test
@@ -139,9 +150,11 @@ The project enforces strict code quality standards:
 
 - Comprehensive Clippy linting (pedantic mode with additional deny rules)
 - Whitaker Dylint checks layered into `make lint`
+- Python docstring coverage (`make interrogate`, run by `make lint`; needs `uv`)
 - Mandatory code formatting via `cargo fmt`
 - Full test coverage requirements
-- British English spelling in documentation
+- British English with Oxford spelling in documentation, enforced by a pinned
+  `typos` gate
 
 For local Whitaker installation, see
 [docs/whitaker-users-guide.md](docs/whitaker-users-guide.md).
