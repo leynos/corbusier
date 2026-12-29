@@ -214,6 +214,13 @@ transport code directly.
   and supports fixture-first development. The HTTP gateway is also available as
   an opt-in mode for the browser flow described below.
 
+Run `make frontend-test` to check the fixture queue. The Vitest suite uses
+`fast-check` 4 to generate batches of concurrent reads, creates and transitions
+and compares their results with a serial model. The transition table checks all
+36 pairs against the fixture and the HTTP adapter with simulated server
+responses. Keep the test oracle independent of `canTransition` and aligned with
+`src/task/tests/state_transition_tests.rs`.
+
 Run `make frontend-e2e` to exercise the browser paths. Playwright starts the
 fixture app on port 4173 for the `chromium` project and an HTTP-mode app on
 port 4174 for `http-chromium`, with `VITE_TASK_GATEWAY_MODE=http` and
