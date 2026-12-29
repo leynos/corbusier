@@ -206,7 +206,8 @@ transport code directly.
   `task.form.error.title`. Only the form resolves these through `t`. The
   semantic lint command checks literal assignments to `errors` fields in
   TypeScript and TSX. Both checks use the same directive parser in
-  `scripts/hardcoded-directives.ts`, private to the hard-coded string rule.
+  `scripts/hardcoded-directives.ts`. Only the hard-coded string rule uses this
+  parser and the assignment matcher in `scripts/validation-message.ts`.
 - `TaskNotFound` renders the localized task-detail not-found state and links
   back to `/tasks/new`. It contains no data fetching; `TaskDetailPage` owns the
   gateway error mapping.

@@ -26,11 +26,12 @@ function runScript(name) {
   const script = path.join(fixtureRoot, 'scripts', name);
   copyFileSync(path.join(frontendRoot, 'scripts', name), script);
   if (name === 'check-hardcoded-strings.ts') {
-    const helper = 'hardcoded-directives.ts';
-    copyFileSync(
-      path.join(frontendRoot, 'scripts', helper),
-      path.join(fixtureRoot, 'scripts', helper),
-    );
+    for (const helper of ['hardcoded-directives.ts', 'validation-message.ts']) {
+      copyFileSync(
+        path.join(frontendRoot, 'scripts', helper),
+        path.join(fixtureRoot, 'scripts', helper),
+      );
+    }
   }
   const result = spawnSync('bun', [script], {
     cwd: fixtureRoot,

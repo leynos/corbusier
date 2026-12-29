@@ -16,12 +16,12 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 import { z } from 'zod';
-
 import {
   collectLintDirectives,
   type LintDirectives,
   shouldSkipNode,
 } from './hardcoded-directives';
+import { validationMessage } from './validation-message';
 
 interface HardcodedStringsConfig {
   minWordLength: number;
@@ -303,20 +303,8 @@ function visitJsxAttribute(node: ts.JsxAttribute, ctx: VisitContext): void {
 }
 
 function visitValidation(node: ts.BinaryExpression, ctx: VisitContext): void {
-  const { left, operatorToken, right } = node;
-  if (
-    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !(
-      ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)
-    ) ||
-    !ts.isIdentifier(left.expression) ||
-    left.expression.text !== 'errors' ||
-    !ts.isStringLiteralLike(right) ||
-    !ctx.wordRegex.test(right.text) ||
-    /^[a-zA-Z][\w-]*(?:\.[\w-]+)+$/u.test(right.text) ||
-    shouldSkipNode(node, ctx.source, ctx.directives)
-  )
-    return;
+  const right = validationMessage(node, ctx.wordRegex);
+  if (!right || shouldSkipNode(node, ctx.source, ctx.directives)) return;
   const { line, character } = ctx.source.getLineAndCharacterOfPosition(
     right.getStart(),
   );
