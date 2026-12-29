@@ -116,6 +116,38 @@ function submit(
   return gateway.transitionTask(id, operation);
 }
 
+/** Validate each creation before using its generated ID for read-back. */
+function createdTask(result: PromiseSettledResult<Task>, index: number): Task {
+  if (result.status === 'rejected') throw result.reason;
+  expect(result.value).toMatchObject({
+    state: 'draft',
+    origin: { issue_ref: { issue_number: index + 1 } },
+  });
+  return result.value;
+}
+
+/** Check a read or transition and return the expected state after the call. */
+function replayTask(
+  id: string,
+  state: TaskState,
+  operation: TaskState | 'read',
+  result: PromiseSettledResult<Task>,
+): TaskState {
+  if (operation !== 'read' && !predecessors[operation].includes(state)) {
+    expect(result).toMatchObject({
+      status: 'rejected',
+      reason: { kind: 'conflict' },
+    });
+    return state;
+  }
+  const next = operation === 'read' ? state : operation;
+  expect(result).toMatchObject({
+    status: 'fulfilled',
+    value: { id, state: next },
+  });
+  return next;
+}
+
 /** Replay settled operations against the serial model in submission order. */
 function replayBatch(
   initial: Task,
@@ -127,31 +159,11 @@ function replayBatch(
   for (const [index, result] of outcomes.entries()) {
     const operation = operations[index];
     if (operation === 'create') {
-      expect(result).toMatchObject({
-        status: 'fulfilled',
-        value: {
-          state: 'draft',
-          origin: { issue_ref: { issue_number: index + 1 } },
-        },
-      });
-      if (result.status === 'fulfilled') created.push(result.value);
-    } else if (
-      operation !== 'read' &&
-      !predecessors[operation].includes(state)
-    ) {
-      expect(result).toMatchObject({
-        status: 'rejected',
-        reason: { kind: 'conflict' },
-      });
+      created.push(createdTask(result, index));
     } else {
-      if (operation !== 'read') state = operation;
-      expect(result).toMatchObject({
-        status: 'fulfilled',
-        value: { id: initial.id, state },
-      });
+      state = replayTask(initial.id, state, operation, result);
     }
   }
-
   return { state, created };
 }
 
