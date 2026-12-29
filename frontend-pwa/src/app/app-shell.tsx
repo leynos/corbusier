@@ -7,8 +7,7 @@
 import { Link, Outlet } from '@tanstack/react-router';
 
 import { useI18n } from '../i18n/runtime';
-
-const SEED_TASK_ID = '9f6adf0b-4908-47f5-a1fd-27d65f7d84bf';
+import { fixtureSeedTaskId } from '../task_slice/fixture-ids';
 
 /**
  * Render the shared shell chrome: header, navigation and the routed outlet.
@@ -34,7 +33,7 @@ export function AppShell() {
             <Link
               className="app-shell__nav-link"
               to="/tasks/$taskId"
-              params={{ taskId: SEED_TASK_ID }}
+              params={{ taskId: fixtureSeedTaskId }}
             >
               {t('app.nav.seedDetail')}
             </Link>

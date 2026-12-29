@@ -6,6 +6,7 @@
  * slice without a running backend.
  */
 import type { CreateTaskRequest, Task, TaskState } from '../../domain/task';
+import { fixtureSeedTaskId } from '../../fixture-ids';
 import {
   TaskGatewayError,
   type TaskSliceGateway,
@@ -165,7 +166,7 @@ function buildSeedTask(): Task {
   const timestamp = '2026-04-08T12:00:00.000Z';
 
   return {
-    id: '9f6adf0b-4908-47f5-a1fd-27d65f7d84bf',
+    id: fixtureSeedTaskId,
     origin: {
       type: 'issue',
       issue_ref: {
