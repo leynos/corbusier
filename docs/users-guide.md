@@ -611,6 +611,9 @@ For installation conventions and consumer-facing configuration guidance, see the
 
 The development server listens on `http://127.0.0.1:4173`.
 
+The HTTP preview accepts tasks with no issue description or milestone, even
+when the API sends an explicit null for either field.
+
 Current routes:
 
 - `/tasks/new` renders the issue-to-task create form.

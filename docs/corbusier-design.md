@@ -12200,6 +12200,13 @@ The stabilized task contract now consists of:
 - shared `actix-v2a` `Idempotency-Key` header parsing on task mutations, with
   durable replay storage explicitly deferred beyond this slice-preparation step.
 
+The HTTP task gateway treats omitted and null issue descriptions and milestones
+as absent, preserving supplied strings. `TaskGatewayError` retains an optional
+`traceId` for correlation independently of the displayed message. Message-only
+errors remain valid. The adapter checks these conventions against the
+[Rust task response fixtures](../tests/fixtures/http_api/tasks/) in
+[Vitest](../frontend-pwa/src/test/task-wire.test.ts).
+
 ### 7.2 Core UI Use Cases
 
 #### 7.2.1 Task Management Interface

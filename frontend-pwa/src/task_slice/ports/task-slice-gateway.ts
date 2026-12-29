@@ -26,6 +26,8 @@ export class TaskGatewayError extends Error {
     /** Category of the underlying adapter failure. */
     readonly kind: TaskGatewayErrorKind,
     message: string,
+    /** Correlation identifier supplied by a validated API error, when present. */
+    readonly traceId?: string,
   ) {
     super(message);
   }
