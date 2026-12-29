@@ -4,6 +4,11 @@
  * Exports {@link createFixtureTaskGateway} and {@link fixtureNotFoundTaskId}.
  * Use this module in place of the live HTTP adapter to exercise the PWA task
  * slice without a running backend.
+ *
+ * Each instance runs reads, creates and transitions in call order. A read
+ * observes earlier successful writes. A transition checks the current state
+ * when its turn arrives. An invalid edge rejects with `conflict`, leaves the
+ * task unchanged and allows the next queued operation to run.
  */
 import type { CreateTaskRequest, Task, TaskState } from '../../domain/task';
 import { canTransition } from '../../domain/task-transitions';
