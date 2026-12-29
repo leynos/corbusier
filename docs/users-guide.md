@@ -623,7 +623,7 @@ Quality gates for the workspace are also exposed through `make`:
   vulnerabilities; replaces the former frontend-only audit target. Run the
   sub-targets individually when needed:
   - `make audit-node` — audits Node.js/Bun dependencies only
-  - `make rust-audit` — audits every Rust manifest for known vulnerabilities
+  - `make rust-audit` — audits the root `Cargo.lock` for known vulnerabilities
 - `make frontend-lint`
 - `make frontend-typecheck`
 - `make frontend-test`
