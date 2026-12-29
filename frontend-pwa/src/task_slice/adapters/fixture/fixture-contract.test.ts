@@ -116,27 +116,14 @@ function submit(
   return gateway.transitionTask(id, operation);
 }
 
-/** Compare settled snapshots to a sequential replay in submission order. */
-async function checkBatch(initial: Task, operations: Operation[]) {
-  const gateway = createFixtureTaskGateway([{ ...initial }]);
-  const settled: number[] = [];
-  const results = Promise.allSettled(
-    operations.map((operation, index) =>
-      submit(gateway, initial.id, operation, index).finally(() =>
-        settled.push(index),
-      ),
-    ),
-  );
-  await vi.advanceTimersByTimeAsync(0);
-  for (const index of operations.keys()) {
-    await vi.runOnlyPendingTimersAsync();
-    expect(settled).toHaveLength(index + 1);
-    expect(settled[index]).toBe(index);
-  }
-
+/** Replay settled operations against the serial model in submission order. */
+function replayBatch(
+  initial: Task,
+  operations: Operation[],
+  outcomes: PromiseSettledResult<Task>[],
+) {
   let state = initial.state;
   const created: Task[] = [];
-  const outcomes = await results;
   for (const [index, result] of outcomes.entries()) {
     const operation = operations[index];
     if (operation === 'create') {
@@ -165,6 +152,28 @@ async function checkBatch(initial: Task, operations: Operation[]) {
     }
   }
 
+  return { state, created };
+}
+
+/** Verify queue order and persistent state after all operations settle. */
+async function checkBatch(initial: Task, operations: Operation[]) {
+  const gateway = createFixtureTaskGateway([{ ...initial }]);
+  const settled: number[] = [];
+  const results = Promise.allSettled(
+    operations.map((operation, index) =>
+      submit(gateway, initial.id, operation, index).finally(() =>
+        settled.push(index),
+      ),
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  for (const index of operations.keys()) {
+    await vi.runOnlyPendingTimersAsync();
+    expect(settled).toHaveLength(index + 1);
+    expect(settled[index]).toBe(index);
+  }
+
+  const { state, created } = replayBatch(initial, operations, await results);
   const records = [initial, ...created];
   expect(new Set(records.map((task) => task.id)).size).toBe(records.length);
   const stored = Promise.all(records.map((task) => gateway.getTask(task.id)));
