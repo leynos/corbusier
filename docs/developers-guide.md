@@ -372,6 +372,11 @@ linting target with:
 make markdownlint
 ```
 
+After Markdown lint, CI installs Nixie and Merman through the pinned
+`install-nixie` action and runs `make nixie`. Run the same target locally after
+editing a diagram. A rendering failure stops the build even when the
+surrounding Markdown passes lint.
+
 The `MDLINT` variable resolves the executable automatically:
 
 1. If `markdownlint-cli2` is found on `PATH`, that executable is used.
