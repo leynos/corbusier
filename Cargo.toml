@@ -20,7 +20,10 @@ uuid = { version = "1.21.0", features = ["v4", "serde"] }
 
 # Error handling
 thiserror = "2.0.17"
+
+# Persisted call identifiers
 sha2 = "0.11.0"
+hex = "0.4.3"
 
 # Template rendering
 minijinja = "2.16.0"
