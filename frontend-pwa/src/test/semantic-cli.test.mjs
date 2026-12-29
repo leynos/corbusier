@@ -155,6 +155,17 @@ describe('semantic lint commands', () => {
     expect(result.stderr).toContain('nearDuplicateClasses');
   });
 
+  it('checks static expressions outside ignored JSX regions', () => {
+    writeConfig({});
+    writeComponent(
+      '<><pre>Example</pre><code title="Sample" /><div data-i18n-ignore>Ignored</div><button title={`Visible`} /><span title={dynamic} /></>',
+    );
+    const result = runScript('check-hardcoded-strings.ts');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Visible');
+    expect(result.stderr).toContain('1 hard-coded string found');
+  });
+
   it('uses default user-facing attributes when the configured list is empty', () => {
     writeComponent('<button title="Save" />');
     writeConfig({ hardcodedStrings: { userFacingAttributes: [] } });

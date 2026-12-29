@@ -177,37 +177,11 @@ function hasI18nIgnoreAttribute(element: ts.JsxOpeningLikeElement): boolean {
 
 /** Return true for JSX regions intentionally excluded from linting. */
 function isIgnoredJsxElement(node: ts.Node): boolean {
-  if (ts.isJsxElement(node)) {
-    const tagName = node.openingElement.tagName.getText();
-    return (
-      tagName === 'code' ||
-      tagName === 'pre' ||
-      hasI18nIgnoreAttribute(node.openingElement)
-    );
-  }
-
-  if (ts.isJsxSelfClosingElement(node)) {
-    const tagName = node.tagName.getText();
-    return (
-      tagName === 'code' || tagName === 'pre' || hasI18nIgnoreAttribute(node)
-    );
-  }
-
-  return false;
-}
-
-/**
- * Return true when the expression is an inline string literal form.
- *
- * @param expr Candidate JSX expression payload.
- * @returns {expr is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral}
- */
-function isInlineStringExpression(
-  expr: ts.Expression | undefined,
-): expr is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+  const opening = ts.isJsxElement(node) ? node.openingElement : node;
+  if (!ts.isJsxOpeningLikeElement(opening)) return false;
   return (
-    expr !== undefined &&
-    (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr))
+    ['code', 'pre'].includes(opening.tagName.getText()) ||
+    hasI18nIgnoreAttribute(opening)
   );
 }
 
@@ -220,17 +194,10 @@ function isInlineStringExpression(
 function extractAttributeText(
   initializer: ts.JsxAttributeValue,
 ): string | undefined {
-  if (ts.isStringLiteral(initializer)) {
-    return initializer.text;
-  }
-
-  if (
-    ts.isJsxExpression(initializer) &&
-    isInlineStringExpression(initializer.expression)
-  ) {
-    return initializer.expression.text;
-  }
-
+  const literal = ts.isJsxExpression(initializer)
+    ? initializer.expression
+    : initializer;
+  if (literal && ts.isStringLiteralLike(literal)) return literal.text;
   return undefined;
 }
 
