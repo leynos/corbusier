@@ -852,8 +852,8 @@ Tasks:
   - [ ] Create `domain_events` table (`tenant_id`, `aggregate_id`,
     `aggregate_type`, `event_type`, `event_data`, and `occurred_at`). See
     corbusier-api-design.md §Replay storage.
-  - [ ] Implement SSE endpoint skeleton at `GET /api/v1/events` with event
-    identifier emission and `Last-Event-ID` parsing. See
+  - [ ] Serve `GET /api/v1/events` using `actix_v2a` for event identifiers,
+    `Last-Event-ID` extraction, framing, heartbeats and cache control. See
     [HTML Standard: Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
     and
     [MDN: Using server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events)
@@ -925,9 +925,9 @@ Tasks:
   - [ ] Implement conversation-scoped SSE at
     `GET /api/v1/events/conversations/{conversation_id}`. See
     corbusier-api-design.md §Recommended SSE endpoints.
-  - [ ] Replay events from the `domain_events` store on reconnect using
-    `Last-Event-ID`; emit `stream_reset` when events are no longer retained.
-    See
+  - [ ] Replay retained events in tenant and conversation order. Use the
+    shared `stream_reset` renderer when history has expired. Verify cursor
+    handling, backpressure and cleanup on disconnect. See
     [HTML Standard: Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
     and
     [MDN: Using server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events)
