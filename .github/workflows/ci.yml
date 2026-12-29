@@ -58,6 +58,11 @@ jobs:
 
       - name: Format
         run: make check-fmt
+      - name: Install uv for workflow tests, Nixie and docstring coverage
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # Some repositories hold each cached path to exactly one owner; this step only needs the binary.
+          enable-cache: false
       # The workflow contracts read `.github/workflows` and need no Rust
       # toolchain, so they run before anything is compiled and fail fast.
       - name: Workflow contracts
@@ -66,6 +71,10 @@ jobs:
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7
         with:
           globs: '**/*.md'
+      - name: Install Nixie and Merman
+        uses: leynos/shared-actions/.github/actions/install-nixie@705e71b7d83d14971184cd0184cc3e3eccf904b6
+      - name: Validate Mermaid diagrams
+        run: make nixie
       # Dependency audits report advisories against the whole lockfile, so a
       # newly published advisory would fail every Dependabot PR regardless of
       # content and deadlock auto-merge. The scheduled audit workflow covers
@@ -102,12 +111,6 @@ jobs:
           cranelift: 'true'
       - name: Install the YAML lint tools
         uses: leynos/shared-actions/.github/actions/install-yaml-lint@705e71b7d83d14971184cd0184cc3e3eccf904b6
-      - name: Install uv for the docstring-coverage gate
-        # `make lint` runs interrogate through `uv tool run`.
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          # Some repositories hold each cached path to exactly one owner; this step only needs the binary.
-          enable-cache: false
       - name: Lint
         run: make lint
       - name: Cache pgtestkit binaries
