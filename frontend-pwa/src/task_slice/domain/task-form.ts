@@ -32,22 +32,24 @@ export interface TaskCreateDraft {
 
 /** A key of {@link TaskCreateDraft}, identifying one form field. */
 export type TaskCreateField = keyof TaskCreateDraft;
-/** Per-field validation messages, present only for invalid fields. */
-export type TaskCreateErrors = Partial<Record<TaskCreateField, string>>;
+/** Per-field validation keys, present only for invalid fields. */
+export type TaskCreateErrors = {
+  [Field in
+    | 'provider'
+    | 'repository'
+    | 'issueNumber'
+    | 'title']?: `task.form.error.${Field}`;
+};
 /** Issue providers offered in the task-create form. */
 export const SUPPORTED_PROVIDERS: readonly IssueProvider[] = [
   'github',
   'gitlab',
 ];
-const ERROR_PRECEDENCE: readonly TaskCreateField[] = [
+const ERROR_PRECEDENCE: readonly (keyof TaskCreateErrors)[] = [
   'provider',
   'repository',
   'issueNumber',
   'title',
-  'description',
-  'labels',
-  'assignees',
-  'milestone',
 ];
 
 /**
@@ -79,7 +81,7 @@ export function splitDelimitedValues(raw: string) {
 }
 
 /**
- * Validate a task-create draft, returning a message per invalid field.
+ * Validate a task-create draft, returning a message key per invalid field.
  * An empty result indicates the draft is ready for submission.
  *
  * @example
@@ -91,20 +93,20 @@ export function validateTaskCreateDraft(
   const errors: TaskCreateErrors = {};
 
   if (!SUPPORTED_PROVIDERS.includes(draft.provider)) {
-    errors.provider = 'Choose a supported provider.';
+    errors.provider = 'task.form.error.provider';
   }
 
   if (!/^[^/\s]+\/[^/\s]+$/.test(draft.repository.trim())) {
-    errors.repository = 'Use the repository format owner/repository.';
+    errors.repository = 'task.form.error.repository';
   }
 
   const issueNumber = Number(draft.issueNumber);
   if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
-    errors.issueNumber = 'Issue number must be a positive integer.';
+    errors.issueNumber = 'task.form.error.issueNumber';
   }
 
   if (draft.title.trim().length === 0) {
-    errors.title = 'Title is required.';
+    errors.title = 'task.form.error.title';
   }
 
   return errors;

@@ -24,9 +24,9 @@ describe('task form helpers', () => {
         milestone: '',
       }),
     ).toEqual({
-      repository: 'Use the repository format owner/repository.',
-      issueNumber: 'Issue number must be a positive integer.',
-      title: 'Title is required.',
+      repository: 'task.form.error.repository',
+      issueNumber: 'task.form.error.issueNumber',
+      title: 'task.form.error.title',
     });
   });
 
@@ -71,6 +71,6 @@ describe('task form helpers', () => {
         assignees: '',
         milestone: '',
       }),
-    ).toThrow('Issue number must be a positive integer.');
+    ).toThrow('task.form.error.issueNumber');
   });
 });

@@ -1,4 +1,4 @@
-/** @file Lint script that detects hard-coded alphabetic strings in JSX.
+/** @file Lint script that detects hard-coded strings in JSX and field validation.
  *
  * The linter flags user-facing JSX text and selected JSX attributes
  * unless they are wrapped in `t(...)`, suppressed by semantic-lint
@@ -16,6 +16,12 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 import { z } from 'zod';
+
+import {
+  collectLintDirectives,
+  type LintDirectives,
+  shouldSkipNode,
+} from './hardcoded-directives';
 
 interface HardcodedStringsConfig {
   minWordLength: number;
@@ -36,12 +42,7 @@ interface Violation {
   line: number;
   column: number;
   text: string;
-  kind: 'jsx-text' | 'attribute';
-}
-
-interface LintDirectives {
-  readonly disabledLines: Set<number>;
-  readonly fileLevelDisabled: boolean;
+  kind: 'jsx-text' | 'attribute' | 'validation';
 }
 
 /** Shared state for a single-file analysis pass. */
@@ -95,9 +96,9 @@ function loadConfig(): HardcodedStringsConfig {
   };
 }
 
-/** Return the TSX files scanned by this rule. */
-function getTsxFiles(): string[] {
-  const glob = new Bun.Glob('src/**/*.tsx');
+/** Return the TypeScript files scanned by this rule. */
+function getSourceFiles(): string[] {
+  const glob = new Bun.Glob('src/**/*.{ts,tsx}');
   return [...glob.scanSync(PROJECT_ROOT)].map((filePath) =>
     path.resolve(PROJECT_ROOT, filePath),
   );
@@ -193,78 +194,6 @@ function isIgnoredJsxElement(node: ts.Node): boolean {
   }
 
   return false;
-}
-
-/** Collect semantic-lint disable directives for line- and file-scope skips. */
-function collectLintDirectives(
-  sourceText: string,
-  source: ts.SourceFile,
-): LintDirectives {
-  const disabledLines = new Set<number>();
-  let fileLevelDisabled = false;
-  const seenRanges = new Set<string>();
-  const disablePattern =
-    /semantic-lint:disable\s+hardcoded-strings(?:\s+(\w+))?/u;
-
-  const markRange = (range: ts.CommentRange): void => {
-    const key = `${range.pos}:${range.end}`;
-    if (seenRanges.has(key)) {
-      return;
-    }
-    seenRanges.add(key);
-
-    const raw = sourceText.slice(range.pos, range.end);
-    const match = disablePattern.exec(raw);
-    if (!match) {
-      return;
-    }
-
-    const line = source.getLineAndCharacterOfPosition(range.pos).line + 1;
-    const scope = match[1];
-
-    if (scope === 'file') {
-      fileLevelDisabled = true;
-      return;
-    }
-
-    disabledLines.add(line + 1);
-  };
-
-  const scanRanges = (ranges: readonly ts.CommentRange[] | undefined): void => {
-    if (!ranges) {
-      return;
-    }
-
-    for (const range of ranges) {
-      markRange(range);
-    }
-  };
-
-  const visit = (node: ts.Node): void => {
-    scanRanges(ts.getLeadingCommentRanges(sourceText, node.pos));
-    scanRanges(ts.getTrailingCommentRanges(sourceText, node.end));
-    ts.forEachChild(node, visit);
-  };
-
-  scanRanges(ts.getLeadingCommentRanges(sourceText, 0));
-  visit(source);
-
-  return { disabledLines, fileLevelDisabled };
-}
-
-/** Check whether the current node falls under an active lint skip. */
-function shouldSkipNode(
-  node: ts.Node,
-  source: ts.SourceFile,
-  directives: LintDirectives,
-): boolean {
-  if (directives.fileLevelDisabled) {
-    return true;
-  }
-
-  const line =
-    source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-  return directives.disabledLines.has(line);
 }
 
 /**
@@ -373,6 +302,33 @@ function visitJsxAttribute(node: ts.JsxAttribute, ctx: VisitContext): void {
   });
 }
 
+function visitValidation(node: ts.BinaryExpression, ctx: VisitContext): void {
+  const { left, operatorToken, right } = node;
+  if (
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !(
+      ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)
+    ) ||
+    !ts.isIdentifier(left.expression) ||
+    left.expression.text !== 'errors' ||
+    !ts.isStringLiteralLike(right) ||
+    !ctx.wordRegex.test(right.text) ||
+    /^[a-zA-Z][\w-]*(?:\.[\w-]+)+$/u.test(right.text) ||
+    shouldSkipNode(node, ctx.source, ctx.directives)
+  )
+    return;
+  const { line, character } = ctx.source.getLineAndCharacterOfPosition(
+    right.getStart(),
+  );
+  ctx.results.push({
+    file: ctx.filePath,
+    line: line + 1,
+    column: character + 1,
+    text: right.text.slice(0, 40),
+    kind: 'validation',
+  });
+}
+
 export function analyseFile(
   filePath: string,
   wordRegex: RegExp,
@@ -385,7 +341,6 @@ export function analyseFile(
     sourceText,
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TSX,
   );
   const directives = collectLintDirectives(sourceText, source);
   const ctx: VisitContext = {
@@ -399,6 +354,7 @@ export function analyseFile(
 
   const visit = (node: ts.Node) => {
     if (isIgnoredJsxElement(node)) return;
+    if (ts.isBinaryExpression(node)) visitValidation(node, ctx);
     if (ts.isJsxText(node)) {
       visitJsxText(node, ctx);
     }
@@ -418,7 +374,7 @@ function main(): void {
   const attrSet = new Set(config.userFacingAttributes);
   const violations: Violation[] = [];
 
-  for (const file of getTsxFiles()) {
+  for (const file of getSourceFiles()) {
     analyseFile(file, wordRegex, attrSet, violations);
   }
 
@@ -427,7 +383,7 @@ function main(): void {
     const label =
       v.kind === 'jsx-text'
         ? 'hard-coded JSX text'
-        : `hard-coded "${v.text}" in user-facing attribute`;
+        : `hard-coded "${v.text}" in ${v.kind === 'validation' ? 'validation message' : 'user-facing attribute'}`;
     console.error(`${displayPath}:${v.line}:${v.column} ${label}`);
   }
 

@@ -65,11 +65,13 @@ export function TaskCreateForm({
             <option value="gitlab">{t('task.form.provider.gitlab')}</option>
           </select>
           {errors.provider ? (
-            <span className="label-text-alt text-error">{errors.provider}</span>
+            <span className="label-text-alt text-error">
+              {t(errors.provider)}
+            </span>
           ) : undefined}
         </label>
         <Field
-          error={errors.repository}
+          error={errors.repository ? t(errors.repository) : undefined}
           label={t('task.form.repository')}
           name="repository"
           placeholder={t('task.form.repository.placeholder')}
@@ -79,7 +81,7 @@ export function TaskCreateForm({
       </div>
       <div className="task-create-form__row">
         <Field
-          error={errors.issueNumber}
+          error={errors.issueNumber ? t(errors.issueNumber) : undefined}
           label={t('task.form.issueNumber')}
           name="issueNumber"
           placeholder={t('task.form.issueNumber.placeholder')}
@@ -87,7 +89,7 @@ export function TaskCreateForm({
           onChange={onChange}
         />
         <Field
-          error={errors.title}
+          error={errors.title ? t(errors.title) : undefined}
           label={t('task.form.title')}
           name="title"
           placeholder={t('task.form.title.placeholder')}
