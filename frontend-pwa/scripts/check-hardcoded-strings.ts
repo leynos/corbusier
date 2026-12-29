@@ -137,11 +137,6 @@ function isTCallExpression(node: ts.Node): boolean {
   );
 }
 
-/** Return true when the node sits inside a `t(…)` call expression. */
-function isInsideTCall(node: ts.Node): boolean {
-  return ts.findAncestor(node.parent, isTCallExpression) !== undefined;
-}
-
 /** Return true when `data-i18n-ignore` is enabled for a JSX attribute. */
 function isEnabledI18nIgnoreAttribute(attribute: ts.JsxAttribute): boolean {
   if (attribute.initializer === undefined) {
@@ -201,62 +196,13 @@ function extractAttributeText(
   return undefined;
 }
 
-/**
- * Visit JSX text nodes and record hard-coded user-facing text violations.
- *
- * @param node JSX text node under analysis.
- * @param ctx Shared single-file analysis context.
- * @returns {void}
- */
-function visitJsxText(node: ts.JsxText, ctx: VisitContext): void {
-  if (!ctx.wordRegex.test(node.text)) {
-    return;
-  }
-
-  if (isInsideTCall(node) || shouldSkipNode(node, ctx.source, ctx.directives)) {
-    return;
-  }
-
-  const { line, character } = ctx.source.getLineAndCharacterOfPosition(
-    node.getStart(),
-  );
-  ctx.results.push({
-    file: ctx.filePath,
-    line: line + 1,
-    column: character + 1,
-    text: node.text.trim().slice(0, 40),
-    kind: 'jsx-text',
-  });
-}
-
-/**
- * Visit JSX attributes and record hard-coded user-facing attribute violations.
- *
- * @param node JSX attribute node under analysis.
- * @param ctx Shared single-file analysis context.
- * @returns {void}
- */
-function visitJsxAttribute(node: ts.JsxAttribute, ctx: VisitContext): void {
-  if (!node.initializer) {
-    return;
-  }
-
-  const attrName = ts.isIdentifier(node.name)
-    ? node.name.text
-    : node.name.getText();
-  if (!ctx.attrSet.has(attrName)) {
-    return;
-  }
-
-  const text = extractAttributeText(node.initializer);
-  if (text === undefined || !ctx.wordRegex.test(text)) {
-    return;
-  }
-
-  if (isInsideTCall(node) || shouldSkipNode(node, ctx.source, ctx.directives)) {
-    return;
-  }
-
+/** Keep a common diagnostic shape for all three kinds of user-facing text. */
+function report(
+  ctx: VisitContext,
+  node: ts.Node,
+  kind: Violation['kind'],
+  text: string,
+): void {
   const { line, character } = ctx.source.getLineAndCharacterOfPosition(
     node.getStart(),
   );
@@ -265,23 +211,31 @@ function visitJsxAttribute(node: ts.JsxAttribute, ctx: VisitContext): void {
     line: line + 1,
     column: character + 1,
     text: text.slice(0, 40),
-    kind: 'attribute',
+    kind,
   });
 }
 
+function visitJsxAttribute(node: ts.JsxAttribute, ctx: VisitContext): void {
+  if (!node.initializer || !ctx.attrSet.has(node.name.getText())) return;
+  const text = extractAttributeText(node.initializer);
+  if (text && ctx.wordRegex.test(text)) report(ctx, node, 'attribute', text);
+}
+
+function visitJsxText(node: ts.JsxText, ctx: VisitContext): void {
+  if (ctx.wordRegex.test(node.text))
+    report(ctx, node, 'jsx-text', node.text.trim());
+}
+
 function visitValidation(node: ts.BinaryExpression, ctx: VisitContext): void {
-  const right = validationMessage(node, ctx.wordRegex);
-  if (!right || shouldSkipNode(node, ctx.source, ctx.directives)) return;
-  const { line, character } = ctx.source.getLineAndCharacterOfPosition(
-    right.getStart(),
-  );
-  ctx.results.push({
-    file: ctx.filePath,
-    line: line + 1,
-    column: character + 1,
-    text: right.text.slice(0, 40),
-    kind: 'validation',
-  });
+  const literal = validationMessage(node, ctx.wordRegex);
+  if (literal) report(ctx, literal, 'validation', literal.text);
+}
+
+function checkNode(node: ts.Node, ctx: VisitContext): void {
+  if (shouldSkipNode(node, ctx.source, ctx.directives)) return;
+  if (ts.isBinaryExpression(node)) visitValidation(node, ctx);
+  if (ts.isJsxText(node)) visitJsxText(node, ctx);
+  if (ts.isJsxAttribute(node)) visitJsxAttribute(node, ctx);
 }
 
 export function analyseFile(
@@ -309,13 +263,8 @@ export function analyseFile(
 
   const visit = (node: ts.Node) => {
     if (isIgnoredJsxElement(node)) return;
-    if (ts.isBinaryExpression(node)) visitValidation(node, ctx);
-    if (ts.isJsxText(node)) {
-      visitJsxText(node, ctx);
-    }
-    if (ts.isJsxAttribute(node)) {
-      visitJsxAttribute(node, ctx);
-    }
+    if (isTCallExpression(node)) return;
+    checkNode(node, ctx);
     ts.forEachChild(node, visit);
   };
 
@@ -335,10 +284,11 @@ function main(): void {
 
   for (const v of violations) {
     const displayPath = path.relative(PROJECT_ROOT, v.file);
-    const label =
-      v.kind === 'jsx-text'
-        ? 'hard-coded JSX text'
-        : `hard-coded "${v.text}" in ${v.kind === 'validation' ? 'validation message' : 'user-facing attribute'}`;
+    const label = {
+      'jsx-text': 'hard-coded JSX text',
+      attribute: `hard-coded "${v.text}" in user-facing attribute`,
+      validation: `hard-coded "${v.text}" in validation message`,
+    }[v.kind];
     console.error(`${displayPath}:${v.line}:${v.column} ${label}`);
   }
 
