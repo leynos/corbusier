@@ -48,7 +48,10 @@ export interface TaskSliceGateway {
    */
   getTask(taskId: string): Promise<Task>;
   /**
-   * Move a task to `targetState`.
+   * Move a task to `targetState`. The writer validates against the current
+   * state and reports invalid transitions as a `conflict`. The fixture
+   * checks inside its operation queue. HTTP delegates to the server because
+   * a client read can become stale before the write.
    *
    * @example
    * `await gateway.transitionTask('task-42', 'in_progress')` returns task

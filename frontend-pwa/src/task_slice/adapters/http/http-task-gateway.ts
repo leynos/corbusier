@@ -131,6 +131,8 @@ function mutationInit(
 
 /**
  * Build the `TaskSliceGateway` adapter backed by the live task API.
+ * Send transitions directly. Only the server can validate the current state
+ * at write time. A preliminary GET could race with another writer.
  *
  * @example
  * `createHttpTaskGateway('/api/v1').getTask('task-1')` fetches task `task-1`.
