@@ -26,12 +26,18 @@ const stringArraySchema = z.array(z.string());
 const timestampSchema = z.string().refine(isValidTimestamp);
 const providerSchema = z.enum(['github', 'gitlab']);
 
+// The Rust API serializes absent optional issue text as JSON null.
+const optionalIssueText = z
+  .string()
+  .nullish()
+  .transform((value) => value ?? undefined);
+
 const issueSnapshotSchema = z.looseObject({
   title: nonEmptyStringSchema,
-  description: z.string().optional(),
+  description: optionalIssueText,
   labels: stringArraySchema,
   assignees: stringArraySchema,
-  milestone: z.string().optional(),
+  milestone: optionalIssueText,
 });
 
 // The API may add fields independently; validate known fields and retain
@@ -356,6 +362,7 @@ async function readGatewayError(response: Response): Promise<TaskGatewayError> {
   return new TaskGatewayError(
     errorKind,
     errorBody.data.message || fallbackMessage,
+    errorBody.data.traceId,
   );
 }
 

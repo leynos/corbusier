@@ -151,7 +151,11 @@ describe('http task gateway', () => {
     const gateway = createGatewayWithResponse(response);
 
     await expect(gateway.getTask('task-9')).rejects.toEqual(
-      new TaskGatewayError('not_found', 'task task-9 was not found'),
+      new TaskGatewayError(
+        'not_found',
+        'task task-9 was not found',
+        'trace-123',
+      ),
     );
   });
 
@@ -197,6 +201,7 @@ describe('http task gateway', () => {
       new TaskGatewayError(
         'conflict',
         'invalid state transition for task task-2',
+        'trace-234',
       ),
     );
   });
