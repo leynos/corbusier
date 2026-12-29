@@ -38,10 +38,10 @@ Recommendations:
   (DTOs) matching the mockup cards).
 - Preserve the existing aggregates unchanged where possible, and migrate by
   additive schema, backfill, and dual-read.
-- Reuse Wildside patterns directly: a reusable cursor-pagination crate API and
-  envelope, centralized error schema and idempotency key semantics, and (for
-  streaming) explicit event identifiers plus replay semantics compatible with
-  EventSource `Last-Event-ID`.
+- Share the cursor, pagination envelope and error schemas with Wildside
+  through `actix_v2a`. Preserve idempotency key semantics and (for streaming)
+  explicit event identifiers plus replay semantics compatible with EventSource
+  `Last-Event-ID`.
 
 ### Assumptions
 
@@ -140,8 +140,8 @@ rigour early to keep the v2a front-end reusable across apps.
 The third gap is **pagination and streaming semantics**: Wildside has an
 explicit design for a reusable keyset pagination crate (opaque cursors,
 envelope format, hypermedia links, and "no total counts"). The mockup requires
-this for task and project lists and activity feeds; the backend should
-implement it in a reusable crate and expose the envelope contract in OpenAPI.
+this for task and project lists and activity feeds. The backend should reuse
+the shared implementation and expose the envelope contract in OpenAPI.
 
 ## Proposed new modules and domain extensions
 
@@ -1034,30 +1034,42 @@ Wildside defines a stable enum of error codes (`invalid_request`,
 `internal_error`) and an Error schema with `code`, `message`, optional
 `traceId`, and optional `details`.
 
-Recommendation: define `corbusier_api::ErrorCode` as a superset of Wildside's
-set (keep compatibility), and include structured validation errors under
-`details` rather than string-parsing on the client.
+Use `actix_v2a::ErrorCode` and `Error` with structured validation failures in
+`details`. Generate the API document from `ErrorCodeSchema`, `ErrorSchema` and
+local response types. The
+[reviewed pin](dependency-policy-exception-actix-v2a.md) exports those schemas
+with `utoipa` 5. For 6.1.1, select a release compatible with `utoipa` 6 or
+review and update the exception and lockfile together. Retire the exception
+when a suitable release exists. Check the wire format against the shared
+compatibility corpus as it lands. Coordinate the revision with
+[HTTP integration](https://github.com/leynos/corbusier/issues/188).
 
 ### Pagination semantics
 
-Adopt the Wildside keyset pagination crate design as the server contract, even
-if the first endpoints are simple lists:
+Use `actix_v2a` for `Cursor`, `PageParams`, `Paginated<T>` and
+`PaginationLinks`. Corbusier owns tenant filtering, stable ordering and
+database queries. Test equal sort keys across tenant partitions, invalid
+cursors and both page directions through the HTTP adapter. Until a planned list
+endpoint lands, use an external contract fixture. The reviewed revision
+defaults to 20 items, caps the limit at 100 and rejects zero. Exercise these
+boundaries alongside the shared cursor vectors. Generate repeated keys and
+tenant partitions and compare traversal with a sorted, filtered reference list.
+Reuse shared codec proofs and check any local bounded tie-breaking decision
+with Kani.
 
 - Cursor-based (keyset) pagination, cursor tokens opaque to clients.
 - Envelope response containing `data` and pagination metadata.
 - Hypermedia "self/next/prev" links.
 - Avoid total counts; absence of `next` indicates end-of-list.
 
-Concrete API shape (recommended):
+The first page of an empty collection omits both navigation links.
 
 ```json
 {
   "data": [],
   "limit": 50,
   "links": {
-    "self": "/api/v1/tasks?limit=50",
-    "next": "/api/v1/tasks?limit=50&cursor=eyJkaXIiOiJOZXh0Iiwia2V5Ijp7...",
-    "prev": null
+    "self": "/api/v1/tasks?limit=50"
   }
 }
 ```
@@ -1251,12 +1263,9 @@ incrementally:
 - `crates/corbusier_core` -- identifiers, `RequestContext`, tenant, user, and
   session newtypes, and time helpers. Public API: `RequestContext`, typed
   identifiers, and tracing correlation helpers.
-- `crates/corbusier_api_contracts` -- shared DTOs, error schema, pagination
-  envelope types, and serde policies. Public API: `Error`, `ErrorCode`,
-  `Paginated<T>`, and descriptor registry DTOs.
-- `crates/corbusier_pagination` -- direct port of the Wildside pagination
-  design: cursor encoding and decoding, links builder, and key traits. Public
-  API: `Cursor<K>`, `Direction`, `Paginated<T>`, and `PaginationLinks`.
+- `crates/corbusier_api_contracts` -- local response types and serialization
+  policy. Use the shared error schemas and pagination envelope at the HTTP
+  boundary. Keep repository ordering and key selection with each query.
 - `crates/corbusier_events` -- domain event store interfaces, event identifier
   type, SSE formatting and replay logic. Public API: `EventId`, `EventEnvelope`,
   `EventStore` trait, SSE helpers, and `Last-Event-ID` handling.
@@ -1296,12 +1305,10 @@ flowchart LR
   validates with `openapi-generator validate`, Wildside compliance tests pass,
   and CI job is green. See corbusier-api-design.md §"Error and validation
   contract".
-- [ ] **1.2** Implement `corbusier_pagination` crate. Deliver cursor encoding
-  and decoding, `Paginated<T>` envelope, `PaginationLinks` builder, and key
-  traits. Depends on 1.1 (envelope shape defined in OpenAPI). Success criteria:
-  unit tests cover round-trip cursor encoding, direction handling, and
-  empty-result edge cases; crate compiles with no warnings. See
-  corbusier-api-design.md §"Pagination semantics".
+- [ ] **1.2** Integrate shared pagination after 1.1 defines the envelope.
+  Exercise the shared codec with legacy cursors and validate links for empty
+  and final pages. Check PostgreSQL traversal separately from schema
+  compatibility. See corbusier-api-design.md §"Pagination semantics".
 - [ ] **1.3** Add `domain_events` persistence and SSE endpoint skeleton.
   Deliver `domain_events` table, `EventId` type, `EventStore` trait
   implementation, and `GET /api/v1/events` SSE endpoint with `id:` field
@@ -1332,11 +1339,10 @@ flowchart LR
   (`TaskDetailDto`), `GET /api/v1/projects` (paginated `ProjectCardDto[]`),
   `GET /api/v1/projects/{slug}` (`ProjectLandingDto`), and
   `GET /api/v1/projects/{slug}/kanban` (`ProjectKanbanDto`). Depends on 1.2
-  (`corbusier_pagination` crate) and 2.2 (v2 task fields). Success criteria:
-  contract tests validate each DTO shape against golden JSON fixtures;
-  pagination cursor round-trips correctly in integration tests. See
-  corbusier-api-design.md §"Endpoint inventory — Tasks" and §"Endpoint
-  inventory — Projects".
+  (shared pagination) and 2.2 (v2 task fields). Success criteria: contract
+  tests validate each DTO shape against golden JSON fixtures; pagination cursor
+  round-trips correctly in integration tests. See corbusier-api-design.md
+  §"Endpoint inventory — Tasks" and §"Endpoint inventory — Projects".
 - [ ] **2.4** Add dependency graph storage and task hierarchy nodes. Deliver
   edges table for task dependencies and hierarchy node records (goal, idea, and
   step). Deliver `GET /api/v1/tasks/{task_id}/dependencies`
@@ -1360,8 +1366,8 @@ flowchart LR
   `GET /api/v1/conversations/{conversation_id}/messages` and
   `POST /api/v1/conversations/{conversation_id}/messages`. Reuse existing
   `ContentPart` serialization. Depends on 3.1 (conversation aggregate) and 1.2
-  (`corbusier_pagination`). Success criteria: message ordering by
-  `SequenceNumber` validated; idempotency-key deduplication test passes. See
+  (shared pagination). Success criteria: message ordering by `SequenceNumber`
+  validated; idempotency-key deduplication test passes. See
   corbusier-api-design.md §"Endpoint inventory — Conversations and messages".
 - [ ] **3.3** Persist directives per project and expose registry endpoints.
   Deliver `directive` table with `(tenant_id, project_slug, command)`
@@ -1385,9 +1391,9 @@ flowchart LR
   `GET /api/v1/suggestions` (paginated, filterable by project and priority),
   `POST /api/v1/suggestions/{id}/accept` (creates draft task in backlog), and
   `POST /api/v1/suggestions/{id}/dismiss`. Depends on 2.2 (task v2 fields for
-  created tasks) and 1.2 (`corbusier_pagination`). Success criteria: accept
-  creates a `Draft` task linked to the originating suggestion; dismiss is
-  idempotent; confidence range `[0.0, 1.0]` enforced in validation test. See
+  created tasks) and 1.2 (shared pagination). Success criteria: accept creates a
+  `Draft` task linked to the originating suggestion; dismiss is idempotent;
+  confidence range `[0.0, 1.0]` enforced in validation test. See
   corbusier-api-design.md §"Suggestions domain".
 - [ ] **4.2** Add policy and hook CRUD behind admin roles. Deliver
   `PolicyAggregate` and `HookAggregate` tables, CRUD endpoints at
