@@ -585,29 +585,10 @@ make frontend-install
 make frontend-dev
 ```
 
-To run the browser against the live backend during development, export the
-following environment variables before `make frontend-dev`:
-
-```text
-export VITE_TASK_GATEWAY_MODE=http
-export CORBUSIER_API_PROXY_TARGET=http://127.0.0.1:8080
-export CORBUSIER_DEV_BEARER_TOKEN=<jwt>
-```
-
-Optional:
-
-```text
-export VITE_CORBUSIER_API_BASE_URL=/api/v1
-```
-
-This development seam keeps the bearer token out of browser JavaScript by
-having Vite proxy `/api/*` requests to the backend and inject the
-`Authorization` header server-side. It is temporary and exists only to support
-local preview plus browser-path testing before the production browser-auth
-model is settled.
-
-For installation conventions and consumer-facing configuration guidance, see the
-[Whitaker user's guide](./whitaker-users-guide.md).
+For live requests, follow the
+[task preview guide](../frontend-pwa/README.md#connect-to-a-development-backend).
+It explains how to select HTTP transport and supply a development token to the
+Vite proxy without exposing the token to browser JavaScript.
 
 The development server listens on `http://127.0.0.1:4173`.
 
