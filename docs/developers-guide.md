@@ -55,6 +55,14 @@ spelling policy, `yamllint --strict` over every Git-tracked YAML file, and
 `actionlint`, with warnings denied, and `make test` runs the workspace test
 suite through nextest.
 
+Run `make check-chart` with Helm 4.1.1 and `uv` before changing the
+[local preview chart](local-k8s-preview-design.md). Continuous integration (CI)
+installs the same Helm release with checksum verification. The target uses the
+workflow tests' pinned pytest and PyYAML environment. It runs `helm lint` and
+`helm template` on both the defaults and the `values.local.yaml` overlay,
+checks the rendered resources and verifies that schema violations fail. No
+Kubernetes cluster or Rust toolchain is needed.
+
 Cognitive complexity is not gated by Clippy. Clippy's `cognitive_complexity`
 scores code after macro expansion, so it counts branching a macro generated,
 and neither `Cargo.toml` nor `clippy.toml` enables it. Whitaker's experimental

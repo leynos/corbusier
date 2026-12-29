@@ -108,6 +108,13 @@ jobs:
         with:
           # Some repositories hold each cached path to exactly one owner; this step only needs the binary.
           enable-cache: false
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.1.1
+          checksum-policy: required
+      - name: Validate the Helm chart
+        run: make check-chart
       - name: Lint
         run: make lint
       - name: Cache pgtestkit binaries
