@@ -6,21 +6,13 @@
  * slice without a running backend.
  */
 import type { CreateTaskRequest, Task, TaskState } from '../../domain/task';
+import { canTransition } from '../../domain/task-transitions';
 import {
   TaskGatewayError,
   type TaskSliceGateway,
 } from '../../ports/task-slice-gateway';
 
 const notFoundTaskId = '11111111-1111-1111-1111-111111111111';
-
-const allowedTransitions: Readonly<Record<TaskState, readonly TaskState[]>> = {
-  abandoned: [],
-  done: [],
-  draft: ['in_progress', 'in_review', 'abandoned'],
-  in_progress: ['in_review', 'paused', 'done', 'abandoned'],
-  in_review: ['in_progress', 'done', 'abandoned'],
-  paused: ['in_progress', 'abandoned'],
-};
 
 /**
  * Creates a deterministic in-memory `TaskSliceGateway` for tests and local
@@ -111,14 +103,14 @@ export function createFixtureTaskGateway(
 
 /**
  * Throws a `conflict` `TaskGatewayError` if `targetState` is not a permitted
- * successor of `currentState` according to `allowedTransitions`.
+ * successor of `currentState` in the task domain.
  */
 function assertTransitionAllowed(
   taskId: string,
   currentState: TaskState,
   targetState: TaskState,
 ): void {
-  if (!allowedTransitions[currentState].includes(targetState)) {
+  if (!canTransition(currentState, targetState)) {
     throw new TaskGatewayError(
       'conflict',
       `Invalid task transition for ${taskId}: cannot move from ${currentState} to ${targetState}.`,

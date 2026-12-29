@@ -205,6 +205,10 @@ transport code directly.
 - `TaskNotFound` renders the localized task-detail not-found state and links
   back to `/tasks/new`. It contains no data fetching; `TaskDetailPage` owns the
   gateway error mapping.
+- `canTransition` in `task_slice/domain/task-transitions.ts` mirrors the
+  Rust `TaskState::can_transition_to` rules for local writers. The fixture
+  evaluates it inside the queue and maps rejection to `conflict`. The HTTP
+  adapter delegates validation to the server to avoid stale preflight reads.
 - `createFixtureTaskGateway` is the default local and test adapter. It keeps
   task state in memory, serializes queued operations over that shared state,
   and supports fixture-first development. The HTTP gateway is also available as
