@@ -66,20 +66,19 @@ describe('semantic lint commands', () => {
     rmSync(fixtureRoot, { recursive: true, force: true });
   });
 
-  it('uses the default class limit and accepts an explicit higher limit', () => {
+  // Each case runs a fresh Bun process under its own Vitest deadline.
+  it.each([
+    ['default', {}, 1, '17 utilities (max 16)'],
+    ['raised', { maxClasslistLength: 17 }, 0, ''],
+  ])('checks 17 classes against the %s limit', (_, config, status, diagnostic) => {
     const classes = Array.from({ length: 17 }, (_, index) => `c${index}`).join(
       ' ',
     );
     writeComponent(`<div className="${classes}" />`);
-    writeConfig({});
-
-    const defaultResult = runScript('check-classlist-length.ts');
-    expect(defaultResult.status).toBe(1);
-    expect(defaultResult.stderr).toContain('17 utilities (max 16)');
-
-    writeConfig({ maxClasslistLength: 17 });
-    const configuredResult = runScript('check-classlist-length.ts');
-    expect(configuredResult.status).toBe(0);
+    writeConfig(config);
+    const result = runScript('check-classlist-length.ts');
+    expect(result.status).toBe(status);
+    if (diagnostic) expect(result.stderr).toContain(diagnostic);
   });
 
   it.each([
@@ -94,31 +93,32 @@ describe('semantic lint commands', () => {
     expect(result.stderr).toContain('maxClasslistLength');
   });
 
-  it('floors a fractional class limit while preserving a minimum of one', () => {
+  it.each([
+    ['one', 0],
+    ['one two', 1],
+  ])('floors a fractional limit to one for "%s"', (classes, status) => {
     writeConfig({ maxClasslistLength: 1.9 });
-    writeComponent('<div className="one" />');
-    const withinLimit = runScript('check-classlist-length.ts');
-    expect(withinLimit.status).toBe(0);
-
-    writeComponent('<div className="one two" />');
-    const overLimit = runScript('check-classlist-length.ts');
-    expect(overLimit.status).toBe(1);
-    expect(overLimit.stderr).toContain('2 utilities (max 1)');
+    writeComponent(`<div className="${classes}" />`);
+    const result = runScript('check-classlist-length.ts');
+    expect(result.status).toBe(status);
+    if (status === 1) expect(result.stderr).toContain('2 utilities (max 1)');
   });
 
-  it('reports repeated stacks without failing by default and can fail explicitly', () => {
+  it.each([
+    ['warns by default', {}, 0],
+    [
+      'fails when configured',
+      { nearDuplicateClasses: { failOnViolation: true } },
+      1,
+    ],
+  ])('%s on repeated stacks', (_, config, status) => {
     writeComponent(
       '<><div className="flex gap-2 p-2 rounded-md" /><div className="flex gap-2 p-2 rounded-md" /></>',
     );
-    writeConfig({});
-    const defaultResult = runScript('find-near-duplicate-classes.ts');
-    expect(defaultResult.status).toBe(0);
-    expect(defaultResult.stderr).toContain('Repeated class stack');
-
-    writeConfig({ nearDuplicateClasses: { failOnViolation: true } });
-    const configuredResult = runScript('find-near-duplicate-classes.ts');
-    expect(configuredResult.status).toBe(1);
-    expect(configuredResult.stderr).toContain('Repeated class stack');
+    writeConfig(config);
+    const result = runScript('find-near-duplicate-classes.ts');
+    expect(result.status).toBe(status);
+    expect(result.stderr).toContain('Repeated class stack');
   });
 
   it.each([
@@ -142,54 +142,66 @@ describe('semantic lint commands', () => {
     expect(result.stderr).toContain('user-facing attribute');
   });
 
-  it('honours configured attributes and rejects non-string entries', () => {
+  it('honours configured attributes', () => {
     writeComponent('<button title="Save" />');
     writeConfig({ hardcodedStrings: { userFacingAttributes: ['data-label'] } });
     const configuredResult = runScript('check-hardcoded-strings.ts');
     expect(configuredResult.status).toBe(0);
+  });
 
+  it('rejects non-string attribute entries', () => {
+    writeComponent('<button title="Save" />');
     writeConfig({ hardcodedStrings: { userFacingAttributes: ['title', 7] } });
     const invalidResult = runScript('check-hardcoded-strings.ts');
     expect(invalidResult.status).not.toBe(0);
     expect(invalidResult.stderr).toContain('userFacingAttributes');
   });
 
-  it('uses the default word length and accepts a smaller configured limit', () => {
+  it('ignores single letters by default', () => {
     writeComponent('<button>a</button>');
     writeConfig({});
     const defaultResult = runScript('check-hardcoded-strings.ts');
     expect(defaultResult.status).toBe(0);
+  });
 
+  it('flags single letters with a minimum word length of one', () => {
+    writeComponent('<button>a</button>');
     writeConfig({ hardcodedStrings: { minWordLength: 1 } });
     const configuredResult = runScript('check-hardcoded-strings.ts');
     expect(configuredResult.status).toBe(1);
     expect(configuredResult.stderr).toContain('hard-coded JSX text');
   });
 
-  it('accepts matching locale maps and rejects a non-string catalogue', () => {
-    const localeDir = path.join(fixtureRoot, 'src', 'i18n');
-    mkdirSync(localeDir);
-    writeFileSync(
-      path.join(localeDir, 'en-gb.ts'),
-      'export const messages = { greeting: "Hello {name}" };\n',
-    );
-    writeFileSync(
-      path.join(localeDir, 'fr.ts'),
-      'export const messages = { greeting: "Bonjour {name}" };\n',
-    );
+  describe('locale catalogues', () => {
+    const localeDir = () => path.join(fixtureRoot, 'src', 'i18n');
+    beforeEach(() => {
+      mkdirSync(localeDir());
+      writeFileSync(
+        path.join(localeDir(), 'en-gb.ts'),
+        'export const messages = { greeting: "Hello {name}" };\n',
+      );
+    });
+    it('accepts matching messages', () => {
+      writeFileSync(
+        path.join(localeDir(), 'fr.ts'),
+        'export const messages = { greeting: "Bonjour {name}" };\n',
+      );
 
-    const matchingResult = runScript('check-locale-vars.ts');
-    expect(matchingResult.status).toBe(0);
-    expect(matchingResult.stdout).toContain('Locale catalogues match');
+      const matchingResult = runScript('check-locale-vars.ts');
+      expect(matchingResult.status).toBe(0);
+      expect(matchingResult.stdout).toContain('Locale catalogues match');
+    });
 
-    writeFileSync(
-      path.join(localeDir, 'fr.ts'),
-      'export const messages = { greeting: 12 };\n',
-    );
-    const invalidResult = runScript('check-locale-vars.ts');
-    expect(invalidResult.status).not.toBe(0);
-    expect(invalidResult.stderr).toContain(
-      'Expected exactly one message catalogue export',
-    );
+    it('rejects a non-string catalogue', () => {
+      writeFileSync(
+        path.join(localeDir(), 'fr.ts'),
+        'export const messages = { greeting: 12 };\n',
+      );
+      const invalidResult = runScript('check-locale-vars.ts');
+      expect(invalidResult.status).not.toBe(0);
+      expect(invalidResult.stderr).toContain(
+        'Expected exactly one message catalogue export',
+      );
+    });
   });
 });
