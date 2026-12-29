@@ -57,7 +57,7 @@ The repository root `Dockerfile` uses a multi-stage build:
   `ca-certificates`, creates a `corbusier` user, and runs the binary as
   non-root.
 - The runtime exposes port `8080`, which matches the application default and
-  the chart's `service.port`.
+  the chart's default `container.port`.
 
 The runtime entry point uses Actix Web and exposes:
 
@@ -104,7 +104,7 @@ Key values:
   `externalSecret.targetName`, `externalSecret.data`
 - `topologySpread.enabled`, `topologySpread.hostnamePolicy`
 - `resources`, `podSecurityContext`, `securityContext`
-- `container.livenessProbe`, `container.readinessProbe`,
+- `container.port`, `container.livenessProbe`, `container.readinessProbe`,
   `container.startupProbe`
 - `serviceAccount.*`
 - `pdb.*`
@@ -112,6 +112,16 @@ Key values:
 The default PodDisruptionBudget keeps one replica available when the chart is
 scaled beyond a single pod, while single-replica local preview deployments do
 not render a PDB at all.
+
+### Listener and service routing
+
+The Deployment binds the application through `CORBUSIER_PORT` and declares the
+same `container.port` under the name `http`. Service and network probe targets
+use that name by default. The schema reserves the environment key and checks
+port ranges. Draft 7 cannot compare sibling values, so the Deployment invokes
+the chart-private `corbusier.validateListener` helper to reject mismatched
+numeric Service, HTTP and TCP probe targets before rendering. An executable
+probe owns its own command.
 
 ### Ingress behaviour
 

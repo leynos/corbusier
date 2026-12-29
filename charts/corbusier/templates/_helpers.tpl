@@ -87,3 +87,23 @@ Validate that secretEnvFromKeys references an existing Secret when set.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Draft 7 cannot compare numeric overrides with another value. */}}
+{{- define "corbusier.validateListener" -}}
+{{- $port := toString .Values.container.port -}}
+{{- $targets := list .Values.service.targetPort -}}
+{{- range $probe := list .Values.container.readinessProbe .Values.container.livenessProbe .Values.container.startupProbe -}}
+  {{- with $probe -}}
+    {{- range $action := list .httpGet .tcpSocket -}}
+      {{- with $action -}}
+        {{- $targets = append $targets .port -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $target := $targets -}}
+  {{- if not (has (toString $target) (list "http" $port)) -}}
+    {{- fail "service.targetPort and network probe ports must be http or match container.port" -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}

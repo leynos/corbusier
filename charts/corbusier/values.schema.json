@@ -2,7 +2,12 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
+  "required": ["container", "service"],
   "definitions": {
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "listener": {
+      "oneOf": [{ "const": "http" }, { "$ref": "#/definitions/port" }]
+    },
     "probe": {
       "type": "object",
       "properties": {
@@ -10,7 +15,7 @@
           "type": "object",
           "properties": {
             "path": { "type": "string", "minLength": 1 },
-            "port": { "type": ["integer", "string"] },
+            "port": { "$ref": "#/definitions/listener" },
             "host": { "type": "string" },
             "scheme": { "type": "string", "enum": ["HTTP", "HTTPS"] },
             "httpHeaders": {
@@ -33,7 +38,7 @@
           "type": "object",
           "properties": {
             "host": { "type": "string" },
-            "port": { "type": ["integer", "string"] }
+            "port": { "$ref": "#/definitions/listener" }
           },
           "required": ["port"],
           "additionalProperties": false
@@ -116,14 +121,15 @@
     },
     "service": {
       "type": "object",
+      "required": ["port", "targetPort"],
       "properties": {
         "type": {
           "type": "string",
           "enum": ["ClusterIP", "NodePort", "LoadBalancer"]
         },
         "portName": { "type": "string", "minLength": 1 },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "targetPort": { "type": ["integer", "string"] },
+        "port": { "$ref": "#/definitions/port" },
+        "targetPort": { "$ref": "#/definitions/listener" },
         "annotations": {
           "type": "object",
           "additionalProperties": { "type": "string" }
@@ -233,6 +239,7 @@
     },
     "config": {
       "type": "object",
+      "not": { "required": ["CORBUSIER_PORT"] },
       "propertyNames": {
         "type": "string",
         "pattern": "^[A-Za-z0-9._-]{1,253}$"
@@ -247,6 +254,7 @@
     "existingSecretName": { "type": "string" },
     "secretEnvFromKeys": {
       "type": "object",
+      "not": { "required": ["CORBUSIER_PORT"] },
       "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
       "additionalProperties": { "type": "string", "minLength": 1 }
     },
@@ -268,7 +276,9 @@
     "securityContext": { "type": "object" },
     "container": {
       "type": "object",
+      "required": ["port"],
       "properties": {
+        "port": { "$ref": "#/definitions/port" },
         "livenessProbe": { "$ref": "#/definitions/probe" },
         "readinessProbe": { "$ref": "#/definitions/probe" },
         "startupProbe": { "$ref": "#/definitions/probe" }

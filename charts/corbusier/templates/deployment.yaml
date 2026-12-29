@@ -64,16 +64,18 @@ spec:
           image: "{{ .Values.image.repository }}:{{ $tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy | default (ternary "Always" "IfNotPresent" (eq $tag "latest")) }}
           ports:
-            - name: {{ .Values.service.portName | default "http" }}
-              containerPort: 8080
+            - name: http
+              containerPort: {{ .Values.container.port }}
           {{- $cfg := .Values.config | default dict }}
           {{- $sec := .Values.secretEnvFromKeys | default dict }}
           {{- $esEnabled := .Values.externalSecret.enabled | default false }}
           {{- $esTarget := .Values.externalSecret.targetName }}
           {{- $name := .Values.existingSecretName | default (ternary (default (include "corbusier.fullname" $) $esTarget) "" $esEnabled) }}
           {{- include "corbusier.validateSecrets" . -}}
-          {{- if or (gt (len $cfg) 0) (gt (len $sec) 0) }}
+          {{- include "corbusier.validateListener" . }}
           env:
+            - name: CORBUSIER_PORT
+              value: {{ .Values.container.port | quote }}
             {{- range $k, $_ := $cfg }}
             - name: {{ $k }}
               valueFrom:
@@ -89,7 +91,6 @@ spec:
                   key: {{ $secretKey | quote }}
                   optional: {{ $.Values.allowMissingSecret | default true }}
             {{- end }}
-          {{- end }}
 {{- with .Values.securityContext }}
           securityContext:
 {{ toYaml . | nindent 12 }}
