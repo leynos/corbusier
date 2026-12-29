@@ -834,21 +834,19 @@ Tasks:
 - [ ] 6.1.1. Publish versioned OpenAPI specification and central error schema.
   Requires 4.2.1. See corbusier-api-design.md §HTTP API surface, pagination,
   SSE, and error contracts.
-  - [ ] Define `ErrorCode` enum and `Error` response schema compatible with
-    Wildside. See corbusier-api-design.md §Error and validation contract.
-  - [ ] Generate `/api/v1` OpenAPI document covering error, pagination, and
-    auth contracts.
-  - [ ] Success criteria: error responses are validated against the schema in
-    contract tests.
-- [ ] 6.1.2. Implement reusable keyset pagination crate. Requires 6.1.1. See
+  - [ ] Use the shared `actix_v2a` error codes and schemas. See
+    corbusier-api-design.md §Error and validation contract.
+  - [ ] Generate the `/api/v1` document with `utoipa` 6 from shared components
+    and local response types. Cover errors, pagination and authentication.
+  - [ ] Validate actual error responses against the generated schema and
+    shared compatibility fixtures.
+- [ ] 6.1.2. Adopt shared keyset pagination. Requires 6.1.1. See
   corbusier-api-design.md §Pagination semantics.
-  - [ ] Implement cursor encoding and decoding with opaque tokens. See
-    corbusier-api-design.md §Pagination semantics.
-  - [ ] Implement `Paginated<T>` envelope with `data`, `limit`, and hypermedia
-    `links` (self, next, and prev). See corbusier-api-design.md §Pagination
-    semantics.
-  - [ ] Success criteria: pagination envelope shape matches TanStack Query
-    infinite query expectations; absence of `next` indicates end-of-list.
+  - [ ] Reuse `actix_v2a` cursors, page limits, `Paginated<T>` and links.
+  - [ ] Verify tenant filters and stable tie breakers against a sorted
+    reference list, including repeated keys and traversal in both directions.
+  - [ ] Check the envelope with TanStack Query. The final page must omit
+    `next` so an infinite query stops fetching.
 - [ ] 6.1.3. Add domain event persistence and SSE endpoint skeleton. Requires
   6.1.1. See corbusier-api-design.md §SSE event stream and replay semantics.
   - [ ] Create `domain_events` table (`tenant_id`, `aggregate_id`,
