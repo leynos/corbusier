@@ -1104,7 +1104,24 @@ event types like `TurnStarted`, `ToolCallInitiated`, `ToolExecutionComplete`,
 The mockup additionally expects system-wide activity and dashboard updates over
 SSE from `/api/v1/events`.
 
-To make SSE robust for real clients, two standards matter:
+The [reviewed pin](dependency-policy-exception-actix-v2a.md) exports `EventId`,
+`extract_replay_cursor`, `render_event_frame`, `render_heartbeat_frame`,
+`apply_event_stream_cache_control` and `render_stream_reset_frame`. Use these
+in the Actix adapter. Corbusier owns event persistence, tenant and conversation
+filters, retention, replay order, backpressure and cancellation. Verify the
+actual stream against the shared wire fixtures and an independent retained log.
+Cover absent, empty, duplicate, unknown and expired cursors, reconnects and
+disconnects. Check that closing the stream releases its resources.
+
+Coordinate the dependency revision with
+[HTTP integration](https://github.com/leynos/corbusier/issues/188). Adopt
+[shared framing fixtures](https://github.com/leynos/actix-v2a/issues/267) as
+they become available. Verify replay independently with generated histories for
+each tenant and conversation. Check the bounded local replay decision with
+Kani, assuming a stable event order and an atomic retention boundary. Exercise
+concurrent persistence, retention and disconnects separately.
+
+The following references describe reconnection and framing.
 
 - The HTML Standard[^1] defines the `Last-Event-ID` request header and the
   server-sent event stream format, including reconnection behaviour.
@@ -1155,13 +1172,13 @@ event: task_state_changed
 data: {"event_type":"task_state_changed","data":{...}}
 ```
 
-- `id:` must be an event identifier without LF, CR, or NULL constraints per
-  the HTML spec; use a Universally Unique Lexicographically Sortable Identifier
-  (ULID), UUID, or base64url token.[^1]
-- On reconnect, clients send `Last-Event-ID`; the server replays from the next
-  event if it still has it, else emits a `stream_reset` event that forces the
-  client to refetch canonical state. (The HTML spec does not fully standardize
-  "what if it's gone", so define it as part of the contract.)
+- Use an `EventId` free of carriage returns, line feeds and null characters.[^1]
+- The shared extractor treats an absent or empty `Last-Event-ID` as no cursor
+  and rejects duplicate headers.
+- For a retained identifier, replay strictly after that event in the authorized
+  stream. A cursor at the end waits for new events. For an unknown or expired
+  identifier, emit `stream_reset` so clients refetch canonical state. Apply
+  tenant and conversation filters before resolving the cursor.
 
 #### Replay storage
 
@@ -1266,9 +1283,9 @@ incrementally:
 - `crates/corbusier_api_contracts` -- local response types and serialization
   policy. Use the shared error schemas and pagination envelope at the HTTP
   boundary. Keep repository ordering and key selection with each query.
-- `crates/corbusier_events` -- domain event store interfaces, event identifier
-  type, SSE formatting and replay logic. Public API: `EventId`, `EventEnvelope`,
-  `EventStore` trait, SSE helpers, and `Last-Event-ID` handling.
+- `crates/corbusier_events` -- event storage interfaces, retention and replay
+  decisions. Expose `EventEnvelope` and `EventStore` to the HTTP adapter, which
+  maps them to shared SSE frames.
 - `crates/corbusier_projections` -- read-side query services and DTO assembly;
   depends on domain crates but avoids circular dependencies. Public API:
   `TaskQueries`, `ProjectQueries`, `ConversationQueries`, and others.
@@ -1310,13 +1327,13 @@ flowchart LR
   and final pages. Check PostgreSQL traversal separately from schema
   compatibility. See corbusier-api-design.md §"Pagination semantics".
 - [ ] **1.3** Add `domain_events` persistence and SSE endpoint skeleton.
-  Deliver `domain_events` table, `EventId` type, `EventStore` trait
-  implementation, and `GET /api/v1/events` SSE endpoint with `id:` field
-  emission and `Last-Event-ID` request header parsing. Depends on 1.1 (error
-  schema for SSE error frames). Success criteria: integration test confirms
-  event insert, retrieval by identifier, and SSE wire format (`id:`, `event:`,
-  `data:` fields); `Last-Event-ID` round-trip validated. See
-  corbusier-api-design.md §"SSE event stream and replay semantics".
+  Persist events in `domain_events` through `EventStore`. Serve
+  `GET /api/v1/events` with the shared event identifier, frame renderer and
+  `Last-Event-ID` extractor. Depends on 1.1 (error schema for SSE error
+  frames). Success criteria: integration test confirms event insert, retrieval
+  by identifier, and SSE wire format (`id:`, `event:`, `data:` fields);
+  `Last-Event-ID` round-trip validated. See corbusier-api-design.md §"SSE event
+  stream and replay semantics".
 
 #### Pass 2: projects and tasks read models
 
