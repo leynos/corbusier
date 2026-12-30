@@ -87,7 +87,7 @@ spec:
                 secretKeyRef:
                   name: {{ $name | quote }}
                   key: {{ $secretKey | quote }}
-                  optional: {{ $.Values.allowMissingSecret | default true }}
+                  optional: {{ ne $.Values.allowMissingSecret false }}
             {{- end }}
           {{- end }}
 {{- with .Values.securityContext }}

@@ -1009,3 +1009,34 @@ the Cranelift selection in `.cargo/config.toml` is commented out. Review is due
 The coverage action clears inherited backend overrides and forces LLVM when
 Cranelift is selected, because instrumentation needs LLVM. See
 [ADR 012](adrs/adr-0012-rust-build-standard.md) for the reasoning.
+
+## Require chart Secret keys
+
+When a Deployment must wait for service credentials, set
+`allowMissingSecret: false` and supply the Secret name and `secretEnvFromKeys`
+mapping. Kubernetes then requires every mapped key before starting the
+container. Omitting the option preserves optional references. A reference to a
+required key cannot establish that the credential works.
+
+## Inspect the Khufu candidate inputs
+
+The root `.khufu.toml` declares a local image, one PostgreSQL instance and a
+single Valkey primary. The dedicated overlay requires `existingSecretName`.
+Supply the name of a Secret containing the two keys `DATABASE_URL` and
+`VALKEY_URL`. Keep credentials out of Helm arguments. The respective values
+must be the application PostgreSQL URI and a Redis URI with the password
+encoded for that protocol.
+
+Inspect the Deployment without contacting a cluster.
+
+```sh
+helm template trial charts/corbusier -f charts/corbusier/values.khufu.yaml \
+  --set existingSecretName=trial --set image.repository=localhost/corbusier --set image.tag=trial
+```
+
+Expect both keys to reference `trial` with `optional: false`, the image
+`localhost/corbusier:trial`, pull policy `Never`, and no Ingress or generated
+Secret. The operator must first arrange for the selected image to be loaded
+into the cluster before deploying. The existing preview workflow remains in
+use. Discovery and probes do not demonstrate migrations, service authentication
+or a successful operation using both services.

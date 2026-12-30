@@ -1,0 +1,8 @@
+image:
+  pullPolicy: Never
+ingress:
+  enabled: false
+allowMissingSecret: false
+secretEnvFromKeys:
+  DATABASE_URL: DATABASE_URL
+  VALKEY_URL: VALKEY_URL

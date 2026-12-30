@@ -70,7 +70,7 @@ not invent a successful operation when no suitable client exists.
 ## Progress
 
 - [x] 2026-12-30 12:37 UTC. Confirm chart inputs and red discovery.
-- [ ] M1. Demonstrate discovery and rendering.
+- [x] M1. Demonstrate discovery and rendering.
 - [ ] M2. Exercise both services.
 
 ## Surprises and discoveries
@@ -85,3 +85,13 @@ pulls. Use a separate overlay and require both keys.
 ## Outcomes and retrospective
 
 The isolated candidate refused the original checkout. Live checks are pending.
+
+Revision note. The prerequisite branch `khufu-3.3.3-secret` corrects explicit
+false handling. Khufu PR 94 installed on CPython 3.14.7 discovered this checkout
+after adding the contract. Wheel SHA-256 was
+`becd10512f8444779bcb6edbcb36f734cc32ed24c650e67da594e3736c4e5d5c`.
+Helm 4.1.1 with the guide's arguments rendered the selected image, both
+required references, both probes and no Ingress or generated Secret.
+Appending `--set secretEnvFromKeys.DATABASE_URL=WRONG` failed the exact
+reference comparison. No live resources were created. Measure the contract
+delta against the prerequisite to exclude its separately reviewed changes.

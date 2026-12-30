@@ -1,0 +1,38 @@
+schema_version = 1
+application = "corbusier"
+
+[image]
+context = "."
+dockerfile = "Dockerfile"
+
+[chart]
+path = "charts/corbusier"
+values = ["charts/corbusier/values.khufu.yaml"]
+
+[chart.bindings]
+image_repository = "image.repository"
+image_tag = "image.tag"
+image_pull_policy = "image.pullPolicy"
+application_secret = "existingSecretName"
+
+[services.postgres]
+database = "corbusier"
+owner = "corbusier"
+instances = 1
+storage = "1Gi"
+
+[services.cache]
+client_protocol = "redis"
+topology = "single-primary"
+
+[environment.DATABASE_URL]
+source = "postgres.application-uri"
+codec = "postgresql-uri"
+
+[environment.VALKEY_URL]
+source = "cache.application-uri"
+codec = "redis-uri"
+
+[health]
+live = "/health/live"
+ready = "/health/ready"
