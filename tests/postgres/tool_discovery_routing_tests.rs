@@ -192,14 +192,6 @@ async fn audit_log_persisted(
             vec![read_file_tool().expect("valid tool")],
         )
         .expect("catalog setup should succeed");
-    ctx.host
-        .set_tool_call_result(
-            McpServerName::new("workspace_tools").expect("valid name"),
-            "read_file",
-            json!({"content": "hello world"}),
-        )
-        .expect("call result setup should succeed");
-
     let registered = ctx
         .lifecycle
         .register(
@@ -208,6 +200,14 @@ async fn audit_log_persisted(
         )
         .await
         .expect("registration should succeed");
+    ctx.host
+        .set_tool_call_result(
+            &request_ctx,
+            registered.id(),
+            "read_file",
+            json!({"content": "hello world"}),
+        )
+        .expect("call result setup should succeed");
     ctx.lifecycle
         .start(&request_ctx, registered.id())
         .await

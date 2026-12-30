@@ -161,6 +161,7 @@ async fn wire_bootstrap(
     let discover_request_ctx = ctx.clone();
 
     bootstrap_file_tools_server(
+        ctx,
         host,
         move |request| {
             let register_service_clone = register_service.clone();

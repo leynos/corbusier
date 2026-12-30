@@ -5,7 +5,7 @@ use super::{
     search_code_tool,
 };
 use corbusier::context::RequestContext;
-use corbusier::tool_registry::domain::{McpServerName, ToolCallRequest};
+use corbusier::tool_registry::domain::ToolCallRequest;
 use eyre::Result;
 use mockable::DefaultClock;
 use rstest::rstest;
@@ -25,7 +25,8 @@ async fn two_servers_route_correctly(
     )
     .await?;
     integration_ctx.host.set_tool_call_result(
-        McpServerName::new("file_tools")?,
+        &request_ctx,
+        reg1,
         "read_file",
         json!({"content": "file contents"}),
     )?;
@@ -38,7 +39,8 @@ async fn two_servers_route_correctly(
     )
     .await?;
     integration_ctx.host.set_tool_call_result(
-        McpServerName::new("search_tools")?,
+        &request_ctx,
+        reg2,
         "search_code",
         json!({"matches": 3}),
     )?;

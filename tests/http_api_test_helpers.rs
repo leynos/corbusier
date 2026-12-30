@@ -234,6 +234,7 @@ pub async fn bootstrap_file_tools_server<
     DiscoverF,
     DiscoverFut,
 >(
+    ctx: &RequestContext,
     host: &InMemoryMcpServerHost,
     register: RegisterF,
     start: StartF,
@@ -265,13 +266,14 @@ where
         )?],
     )
     .map_err(|error| eyre::eyre!("tool catalog should be set: {error}"))?;
+    start(server.id()).await?;
     host.set_tool_call_result(
-        server.name().clone(),
+        ctx,
+        server.id(),
         "read_file",
         json!({"content": "hello from tool"}),
     )
     .map_err(|error| eyre::eyre!("tool call result should be set: {error}"))?;
-    start(server.id()).await?;
     discover(server.id()).await?;
     Ok(())
 }

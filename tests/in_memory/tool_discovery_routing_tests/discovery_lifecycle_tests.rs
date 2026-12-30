@@ -28,7 +28,8 @@ async fn discover_and_call_tool_end_to_end(
     )
     .await?;
     integration_ctx.host.set_tool_call_result(
-        McpServerName::new("workspace_tools")?,
+        &request_ctx,
+        server_id,
         "read_file",
         json!({"content": "hello world"}),
     )?;
@@ -104,7 +105,8 @@ async fn rediscovery_after_restart(
     )
     .await?;
     integration_ctx.host.set_tool_call_result(
-        McpServerName::new("workspace_tools")?,
+        &request_ctx,
+        server_id,
         "read_file",
         json!({"content": "hello"}),
     )?;
@@ -145,7 +147,7 @@ async fn audit_trail_accumulates(
     request_ctx: RequestContext,
     integration_ctx: IntegrationContext,
 ) -> Result<()> {
-    register_start_discover(
+    let server_id = register_start_discover(
         &request_ctx,
         &integration_ctx,
         "workspace_tools",
@@ -153,7 +155,8 @@ async fn audit_trail_accumulates(
     )
     .await?;
     integration_ctx.host.set_tool_call_result(
-        McpServerName::new("workspace_tools")?,
+        &request_ctx,
+        server_id,
         "read_file",
         json!({"content": "hello"}),
     )?;
@@ -220,12 +223,14 @@ async fn stderr_captured_for_startup_and_tool_calls(
         .discover_and_persist_tools(&request_ctx, registered.id())
         .await?;
     integration_ctx.host.set_tool_call_result(
-        McpServerName::new("workspace_tools")?,
+        &request_ctx,
+        registered.id(),
         "read_file",
         json!({"content": "hello"}),
     )?;
     integration_ctx.host.set_tool_call_stderr(
-        McpServerName::new("workspace_tools")?,
+        &request_ctx,
+        registered.id(),
         "read_file",
         bytes::Bytes::from("debug: reading file"),
     )?;

@@ -55,20 +55,21 @@ fn prepare_runtime(world: &mut HookPolicyWorld) -> Result<(), eyre::Report> {
             vec![read_file_tool()?],
         )
         .wrap_err("configure in-memory host tool catalog")?;
-    world
-        .host
-        .set_tool_call_result(
-            McpServerName::new("workspace_tools")?,
-            "read_file",
-            json!({"content": "hello"}),
-        )
-        .wrap_err("configure tool call result")?;
     let registered = run_async(
         world
             .lifecycle
             .register(&world.request_ctx, stdio_request("workspace_tools")?),
     )?
     .wrap_err("register workspace_tools server")?;
+    world
+        .host
+        .set_tool_call_result(
+            &world.request_ctx,
+            registered.id(),
+            "read_file",
+            json!({"content": "hello"}),
+        )
+        .wrap_err("configure tool call result")?;
     run_async(world.lifecycle.start(&world.request_ctx, registered.id()))?
         .wrap_err("start workspace_tools server")?;
     run_async(

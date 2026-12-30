@@ -116,7 +116,7 @@ async fn call_tool_routes_to_correct_server(bundle: TestBundle) -> Result<()> {
     } = bundle;
     let ctx = test_request_ctx();
     let server_id = register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
-    setup_success_result(&host)?;
+    setup_success_result(&host, &ctx, server_id)?;
 
     let result = call_read_file(&ctx, &discovery, json!({"path": "/tmp/test.txt"})).await?;
     assert!(result.outcome().is_success());
@@ -254,10 +254,11 @@ async fn call_tool_captures_stderr_in_log_store(bundle: TestBundle) -> Result<()
         ..
     } = bundle;
     let ctx = test_request_ctx();
-    register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
-    setup_success_result(&host)?;
+    let server_id = register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
+    setup_success_result(&host, &ctx, server_id)?;
     host.set_tool_call_stderr(
-        McpServerName::new("workspace_tools")?,
+        &ctx,
+        server_id,
         "read_file",
         bytes::Bytes::from("debug: opening file"),
     )?;
@@ -279,8 +280,8 @@ async fn call_tool_without_stderr_has_no_log_path(bundle: TestBundle) -> Result<
         ..
     } = bundle;
     let ctx = test_request_ctx();
-    register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
-    setup_success_result(&host)?;
+    let server_id = register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
+    setup_success_result(&host, &ctx, server_id)?;
     call_read_file(&ctx, &discovery, json!({"path": "/tmp/test.txt"})).await?;
     assert_single_audit_stderr_path(&catalog, ctx.tenant_id(), false)?;
     Ok(())

@@ -92,7 +92,7 @@ async fn register_start_discover<Gov: ToolExecutionGovernance>(
     lifecycle: &TestLifecycleService,
     discovery: &TestDiscoveryService<Gov>,
     ctx: &crate::context::RequestContext,
-) -> Result<()> {
+) -> Result<crate::tool_registry::domain::McpServerId> {
     host.set_tool_catalog(
         McpServerName::new("workspace_tools")?,
         vec![read_file_tool()?],
@@ -104,15 +104,15 @@ async fn register_start_discover<Gov: ToolExecutionGovernance>(
     discovery
         .discover_and_persist_tools(ctx, registered.id())
         .await?;
-    Ok(())
+    Ok(registered.id())
 }
 
-fn setup_success_result(host: &InMemoryMcpServerHost) -> Result<()> {
-    host.set_tool_call_result(
-        McpServerName::new("workspace_tools")?,
-        "read_file",
-        json!({"content": "hello"}),
-    )?;
+fn setup_success_result(
+    host: &InMemoryMcpServerHost,
+    ctx: &crate::context::RequestContext,
+    server_id: crate::tool_registry::domain::McpServerId,
+) -> Result<()> {
+    host.set_tool_call_result(ctx, server_id, "read_file", json!({"content": "hello"}))?;
     Ok(())
 }
 
@@ -224,8 +224,8 @@ async fn denied_pre_tool_use_blocks_host_and_persists_policy_audit(
         )
         .expect("configure policy output should succeed");
 
-    register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
-    setup_success_result(&host)?;
+    let server_id = register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
+    setup_success_result(&host, &ctx, server_id)?;
 
     let request =
         ToolCallRequest::new("read_file", json!({"path": "/tmp/test.txt"}), &DefaultClock)
@@ -239,10 +239,7 @@ async fn denied_pre_tool_use_blocks_host_and_persists_policy_audit(
         err,
         ToolDiscoveryRoutingServiceError::Domain(ToolRegistryDomainError::PolicyDenied { .. })
     ));
-    assert_eq!(
-        host.tool_call_count(&McpServerName::new("workspace_tools")?, "read_file")?,
-        0
-    );
+    assert_eq!(host.tool_call_count(&ctx, server_id, "read_file")?, 0);
 
     let events = policy_audit
         .find_by_task(&ctx, task_id)
@@ -291,8 +288,8 @@ async fn execute_post_tool_use_observation(
         .await?;
     action_executor.set_output(action_id.as_str(), output)?;
 
-    register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
-    setup_success_result(&host)?;
+    let server_id = register_start_discover(&host, &lifecycle, &discovery, &ctx).await?;
+    setup_success_result(&host, &ctx, server_id)?;
 
     let request =
         ToolCallRequest::new("read_file", json!({"path": "/tmp/test.txt"}), &DefaultClock)

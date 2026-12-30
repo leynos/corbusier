@@ -214,12 +214,13 @@ fn setup_file_tools_server(
     let tool_service = infrastructure.tool_service.clone();
     let register_ctx = request_ctx.clone();
     let start_ctx = request_ctx.clone();
-    let discover_ctx = request_ctx;
+    let discover_ctx = request_ctx.clone();
     let register_lifecycle = lifecycle.clone();
     let start_lifecycle = lifecycle;
     let discover_service = tool_service;
     block_on_setup(move || async move {
         bootstrap_file_tools_server(
+            &request_ctx,
             host.as_ref(),
             |request| async move {
                 register_lifecycle

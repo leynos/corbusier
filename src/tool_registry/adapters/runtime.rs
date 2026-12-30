@@ -1,6 +1,6 @@
 //! In-memory runtime host adapter for MCP server lifecycle tests.
 
-use crate::context::RequestContext;
+use crate::context::{RequestContext, TenantId};
 use crate::tool_registry::{
     domain::{
         McpServerHealthSnapshot, McpServerId, McpServerName, McpServerRegistration,
@@ -15,6 +15,10 @@ use chrono::Utc;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod runtime_tests;
 
 /// In-memory MCP server host adapter.
 ///
@@ -31,10 +35,20 @@ struct InMemoryHostState {
     running_servers: HashSet<McpServerId>,
     unhealthy_servers: HashMap<McpServerId, String>,
     tool_catalogs: HashMap<McpServerName, Vec<McpToolDefinition>>,
-    tool_call_results: HashMap<(McpServerName, String), Value>,
-    tool_call_stderr: HashMap<(McpServerName, String), bytes::Bytes>,
-    tool_call_counts: HashMap<(McpServerName, String), usize>,
+    tool_call_results: HashMap<ToolCallStateKey, Value>,
+    tool_call_stderr: HashMap<ToolCallStateKey, bytes::Bytes>,
+    tool_call_counts: HashMap<ToolCallStateKey, usize>,
     startup_stderr: HashMap<McpServerName, bytes::Bytes>,
+}
+
+type ToolCallStateKey = (TenantId, McpServerId, String);
+
+fn tool_call_state_key(
+    ctx: &RequestContext,
+    server_id: McpServerId,
+    tool_name: &str,
+) -> ToolCallStateKey {
+    (ctx.tenant_id(), server_id, tool_name.to_owned())
 }
 
 impl InMemoryMcpServerHost {
@@ -101,37 +115,40 @@ impl InMemoryMcpServerHost {
         })
     }
 
-    /// Configures the result that `call_tool` will return for a given
-    /// server and tool name combination.
+    /// Configures the result that `call_tool` will return for one tenant's
+    /// registered server and tool name combination.
     ///
     /// # Errors
     ///
     /// Returns host runtime errors when lock acquisition fails.
     pub fn set_tool_call_result(
         &self,
-        server_name: McpServerName,
+        ctx: &RequestContext,
+        server_id: McpServerId,
         tool_name: impl Into<String>,
         result: Value,
     ) -> McpServerHostResult<()> {
-        let key = (server_name, tool_name.into());
+        let tool_name = tool_name.into();
+        let key = tool_call_state_key(ctx, server_id, &tool_name);
         self.modify_state(|s| {
             s.tool_call_results.insert(key, result);
         })
     }
 
-    /// Configures stderr output that `call_tool` will include for a
-    /// given server and tool name combination.
+    /// Configures stderr output for one tenant's registered server and tool.
     ///
     /// # Errors
     ///
     /// Returns host runtime errors when lock acquisition fails.
     pub fn set_tool_call_stderr(
         &self,
-        server_name: McpServerName,
+        ctx: &RequestContext,
+        server_id: McpServerId,
         tool_name: impl Into<String>,
         stderr: bytes::Bytes,
     ) -> McpServerHostResult<()> {
-        let key = (server_name, tool_name.into());
+        let tool_name = tool_name.into();
+        let key = tool_call_state_key(ctx, server_id, &tool_name);
         self.modify_state(|s| {
             s.tool_call_stderr.insert(key, stderr);
         })
@@ -153,20 +170,21 @@ impl InMemoryMcpServerHost {
         })
     }
 
-    /// Returns how many times a tool was invoked for a given server.
+    /// Returns how many times a tool was invoked for a tenant's server.
     ///
     /// # Errors
     ///
     /// Returns host runtime errors when lock acquisition fails.
     pub fn tool_call_count(
         &self,
-        server_name: &McpServerName,
+        ctx: &RequestContext,
+        server_id: McpServerId,
         tool_name: &str,
     ) -> McpServerHostResult<usize> {
         let state = self.read_state()?;
         Ok(state
             .tool_call_counts
-            .get(&(server_name.clone(), tool_name.to_owned()))
+            .get(&tool_call_state_key(ctx, server_id, tool_name))
             .copied()
             .unwrap_or_default())
     }
@@ -239,7 +257,7 @@ impl McpServerHost for InMemoryMcpServerHost {
 
     async fn call_tool(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         server: &McpServerRegistration,
         request: &ToolCallRequest,
     ) -> McpServerHostResult<ToolCallHostResult> {
@@ -250,7 +268,7 @@ impl McpServerHost for InMemoryMcpServerHost {
         }
 
         let tool_name = request.tool_name();
-        let key = (server.name().clone(), tool_name.to_owned());
+        let key = tool_call_state_key(ctx, server.id(), tool_name);
         *state.tool_call_counts.entry(key.clone()).or_insert(0) += 1;
         let content = state.tool_call_results.get(&key).cloned().ok_or_else(|| {
             McpServerHostError::ToolCallFailed {

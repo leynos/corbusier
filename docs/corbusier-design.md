@@ -1427,7 +1427,10 @@ _Recorded 2026-03-05 during roadmap 2.1.2 implementation._
 - **Tenant scoping**: `mcp_servers` and all tool-registry child tables carry a
   `tenant_id` column. Child foreign keys reference `(server_id, tenant_id)`,
   enforcing cross-tenant isolation at the database boundary in addition to
-  `RequestContext` scoping and `SET LOCAL app.tenant_id`.
+  `RequestContext` scoping and `SET LOCAL app.tenant_id`. The in-memory host
+  adapter keys configured tool-call results, stderr, and invocation counts by
+  `(tenant_id, server_id, tool_name)` so same-named servers cannot share their
+  configured call state.
 
 <!-- markdownlint-disable MD031 -->
 Table 2.2.4.2: Entity-relationship diagram showing the tool registry

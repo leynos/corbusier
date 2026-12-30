@@ -44,14 +44,7 @@ fn tool_call_result_configured(
 ) -> Result<(), eyre::Report> {
     let value: serde_json::Value =
         serde_json::from_str(&result).wrap_err("result should be valid JSON")?;
-    world
-        .host
-        .set_tool_call_result(
-            McpServerName::new(world.pending_name()?).wrap_err("valid pending name expected")?,
-            &tool_name,
-            value,
-        )
-        .wrap_err("tool call result setup should succeed")?;
+    world.pending_tool_results.push((tool_name, value));
     Ok(())
 }
 
@@ -62,12 +55,7 @@ fn tool_call_stderr_configured(
     stderr: String,
 ) -> Result<(), eyre::Report> {
     world
-        .host
-        .set_tool_call_stderr(
-            McpServerName::new(world.pending_name()?).wrap_err("valid pending name expected")?,
-            &tool_name,
-            bytes::Bytes::from(stderr),
-        )
-        .wrap_err("tool call stderr setup should succeed")?;
+        .pending_tool_stderr
+        .push((tool_name, bytes::Bytes::from(stderr)));
     Ok(())
 }

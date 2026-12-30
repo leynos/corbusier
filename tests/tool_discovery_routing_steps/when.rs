@@ -16,6 +16,18 @@ fn register_and_start_server(world: &mut ToolDiscoveryWorld) -> Result<(), eyre:
             .register(&world.request_ctx, request_from_world(world)?),
     )
     .wrap_err("registration should succeed")?;
+    for (tool_name, result) in std::mem::take(&mut world.pending_tool_results) {
+        world
+            .host
+            .set_tool_call_result(&world.request_ctx, registered.id(), tool_name, result)
+            .wrap_err("tool call result setup should succeed")?;
+    }
+    for (tool_name, stderr) in std::mem::take(&mut world.pending_tool_stderr) {
+        world
+            .host
+            .set_tool_call_stderr(&world.request_ctx, registered.id(), tool_name, stderr)
+            .wrap_err("tool call stderr setup should succeed")?;
+    }
     let start_result = run_async(
         world
             .lifecycle()?
