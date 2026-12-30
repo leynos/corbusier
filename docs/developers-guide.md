@@ -162,6 +162,22 @@ that test-only lint allowances do not apply to helpers outside `#[cfg(test)]` or
 Fallible `rstest` fixtures should be consumed by tests that return `Result`, so
 fixture setup errors can be propagated with `?`.
 
+### Environment inputs
+
+Only the executable's `process_setting` reader accesses the process environment.
+Its item-scoped Clippy expectation marks that boundary. Inject a reader for
+startup policy and pass resolved values to services and adapters. For example,
+`StartupConfig::resolve` distinguishes a missing port from malformed input,
+requires non-blank `DATABASE_URL` and `CORBUSIER_JWT_SECRET`, and uses the
+`info` filter when `RUST_LOG` is missing or invalid. Keep credentials out of
+diagnostics and debug formatting.
+
+Unit tests supply a closure that returns a value or `VarError` for each key.
+Executable tests configure only the child via `Command::env_clear` and
+`Command::env`. Never mutate the test runner's environment or serialize tests
+to protect shared settings. PostgreSQL worker configuration belongs to
+`pgtestkit`.
+
 ### Observability
 
 Use `tracing` for application diagnostics. Prefer structured
