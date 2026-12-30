@@ -54,7 +54,7 @@ contract until the chart passes.
 ## Progress
 
 - [x] 2026-12-30 12:39 UTC. Reproduce both incorrect references.
-- [ ] M1. Correct and validate rendering.
+- [x] 2026-12-30 12:42 UTC. M1. Correct and validate rendering.
 
 ## Surprises and discoveries
 
@@ -68,3 +68,11 @@ unchanged unrelated deployment fields. Preserve these in the tests.
 ## Outcomes and retrospective
 
 Red rendering confirmed on both keys. No live validation claimed.
+
+Revision note. The isolated test failed on the PostgreSQL key before the fix.
+Requiring explicit false corrected both keys. The other Deployment fields
+remained equal. Both tests passed with the following command.
+
+```sh
+uv run --no-project --python 3.14 --with pytest==9.0.2 --with pyyaml==6.0.3 python -m pytest -q tests/helm
+```

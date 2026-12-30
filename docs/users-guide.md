@@ -1009,3 +1009,11 @@ the Cranelift selection in `.cargo/config.toml` is commented out. Review is due
 The coverage action clears inherited backend overrides and forces LLVM when
 Cranelift is selected, because instrumentation needs LLVM. See
 [ADR 012](adrs/adr-0012-rust-build-standard.md) for the reasoning.
+
+## Require chart Secret keys
+
+When a Deployment must wait for service credentials, set
+`allowMissingSecret: false` and supply the Secret name and `secretEnvFromKeys`
+mapping. Kubernetes then requires every mapped key before starting the
+container. Omitting the option preserves optional references. A reference to a
+required key cannot establish that the credential works.
