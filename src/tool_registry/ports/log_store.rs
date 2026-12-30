@@ -39,6 +39,7 @@ pub struct SweepContext<'a> {
 ///
 /// Implementations store and retrieve opaque byte blobs keyed by
 /// object store paths derived from [`LogEntryMetadata`].
+#[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait ToolLogStore: Send + Sync {
     /// Writes a log blob to the store.
@@ -51,10 +52,10 @@ pub trait ToolLogStore: Send + Sync {
     /// # Errors
     ///
     /// Returns [`ToolLogStoreError::StoreFailed`] when the write fails.
-    async fn store_log(
+    async fn store_log<'request>(
         &self,
         ctx: &RequestContext,
-        req: &StoreLogRequest<'_>,
+        req: &StoreLogRequest<'request>,
     ) -> ToolLogStoreResult<()>;
 
     /// Reads a log blob by path.
@@ -100,11 +101,11 @@ pub trait ToolLogStore: Send + Sync {
     /// # Errors
     ///
     /// Returns [`ToolLogStoreError`] when individual deletions fail.
-    async fn sweep_expired(
+    async fn sweep_expired<'policy>(
         &self,
         ctx: &RequestContext,
         server_id: McpServerId,
-        sweep: &SweepContext<'_>,
+        sweep: &SweepContext<'policy>,
     ) -> ToolLogStoreResult<usize>;
 }
 

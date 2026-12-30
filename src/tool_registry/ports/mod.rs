@@ -20,3 +20,8 @@ pub use log_store::{
 pub use repository::{
     McpServerRegistryError, McpServerRegistryRepository, McpServerRegistryResult,
 };
+
+#[cfg(test)]
+pub(crate) use catalog::MockToolCatalogRepository;
+#[cfg(test)]
+pub(crate) use log_store::MockToolLogStore;

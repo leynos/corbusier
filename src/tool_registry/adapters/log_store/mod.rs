@@ -200,10 +200,10 @@ fn validate_tenant_prefix(ctx: &RequestContext, path: &str) -> ToolLogStoreResul
 
 #[async_trait]
 impl ToolLogStore for ObjectStoreLogAdapter {
-    async fn store_log(
+    async fn store_log<'request>(
         &self,
         ctx: &RequestContext,
-        req: &StoreLogRequest<'_>,
+        req: &StoreLogRequest<'request>,
     ) -> ToolLogStoreResult<()> {
         validate_tenant_prefix(ctx, req.metadata.object_path())?;
         let path = Path::from(req.metadata.object_path());
@@ -276,11 +276,11 @@ impl ToolLogStore for ObjectStoreLogAdapter {
             .map_err(|err| ToolLogStoreError::ListFailed(err.to_string()))
     }
 
-    async fn sweep_expired(
+    async fn sweep_expired<'policy>(
         &self,
         ctx: &RequestContext,
         server_id: McpServerId,
-        sweep: &SweepContext<'_>,
+        sweep: &SweepContext<'policy>,
     ) -> ToolLogStoreResult<usize> {
         let entries = self.collect_server_metadata(ctx, server_id, sweep).await?;
 
