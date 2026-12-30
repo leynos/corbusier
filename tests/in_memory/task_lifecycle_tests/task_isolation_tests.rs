@@ -94,13 +94,9 @@ async fn transition_in_other_tenant_fails_with_not_found(
     let err = result.expect_err("transition under other tenant should fail");
     assert!(is_repo_not_found(&err), "expected NotFound, got {err}");
 
-    // Verify the rejected transition had no side effects on the
-    // owning tenant's task.
-    let issue_ref = IssueRef::from_parts(PROVIDER, REPO, ISSUE_NO)?;
-    let refetched = service
-        .find_by_issue_ref(&ctx, &issue_ref)
-        .await?
-        .expect("owning tenant must still find its task");
+    // Check the canonical record independently of the issue index.
+    let refetched = service.get_by_id(&ctx, task.id()).await?;
+    assert_eq!(refetched.id(), task.id(), "re-read the original task");
     assert_eq!(
         refetched.state(),
         initial_state,
