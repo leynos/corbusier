@@ -49,23 +49,48 @@ make test
 ```
 
 `make check-fmt` validates Rust formatting, `make lint` runs the workflow
-contracts, documentation generation, Clippy, Whitaker, and the spelling policy
-with warnings denied, and `make test` runs the workspace test suite through
-nextest. Documentation changes should also run:
+contracts, `make interrogate` (Python docstring coverage over `scripts` and
+`tests`; it needs `uv`), documentation generation, Clippy, Whitaker, the
+spelling policy, `yamllint --strict` over every Git-tracked YAML file, and
+`actionlint`, with warnings denied, and `make test` runs the workspace test
+suite through nextest.
+
+Cognitive complexity is not gated by Clippy. Clippy's `cognitive_complexity`
+scores code after macro expansion, so it counts branching a macro generated,
+and neither `Cargo.toml` nor `clippy.toml` enables it. Whitaker's experimental
+`macro_aware_cognitive_complexity` gates it at `max_complexity = 9`,
+CodeScene's ceiling. `dylint.toml` opts in with
+`experimental = ["macro_aware_cognitive_complexity"]` in its `[whitaker]`
+table. Fix a finding by extracting named helpers, never by raising the
+threshold. A Whitaker suite installed before the lint existed (v0.2.12 or
+earlier) does not register it and silently leaves the gate inactive, so rerun
+`whitaker-installer` to refresh the suite after updating a checkout.
+
+Documentation changes should also run:
 
 ```sh
 make markdownlint
 make nixie
 ```
 
+The YAML linters need yamllint 1.38.0, actionlint 1.7.12 and shellcheck 0.11.0,
+the versions CI installs through the shared `install-yaml-lint` action. Run the
+targets from the repository root: yamllint resolves `.yamllint.yml`, which
+extends the estate base `.yamllint-estate.yml` (copied verbatim, never edited
+here), against the working directory. `.github/actionlint.yaml` declares the
+`ubicloud-*` runner labels. `tests/yaml_lint_contract/` judges the Makefile and
+workflow wiring against fixtures and then the real files, and its `boundary`
+module runs the targets with stand-in tools to prove the tracked-files list and
+that a tool failure fails the target.
+
 Run `make fmt` after documentation changes to apply Rust and Markdown
 formatting, but review formatter output before committing. Markdown formatter
 defects that affect this repository are tracked upstream in
 [`leynos/mdtablefix`](https://github.com/leynos/mdtablefix).
 
-`make fmt` and `make check-fmt` run `mdtablefix` (version 0.6.0, the same
+`make fmt` and `make check-fmt` run `mdtablefix` (version 0.6.1, the same
 release CI installs); install it once with
-`cargo install --locked mdtablefix --version 0.6.0`. `make fmt` also runs
+`cargo install --locked mdtablefix --version 0.6.1`. `make fmt` also runs
 `markdownlint-cli2`, which CI provides through its GitHub action; locally
 install it with `bun install -g markdownlint-cli2` (or `npm install -g`).
 
@@ -79,6 +104,31 @@ composition rules in the relevant design or maintainer document.
 Use [`contents.md`](contents.md) to choose the right documentation destination.
 Substantive architectural decisions belong in an ADR or the relevant design
 document, not only in code comments.
+
+#### Slash-command execution scope
+
+`CommandScope` is a module-private, copyable borrowed view over the parsed
+command name and validated parameters. `SlashCommandService::execute` creates
+it after validation and passes it to template rendering, tool-call planning,
+and expansion helpers. Keep it within that execution flow: it owns neither
+value and is not a cross-module abstraction.
+
+#### Hexadecimal digest rendering
+
+`src/hex.rs` owns the crate's only hexadecimal encoder. `to_lower_hex` renders
+every byte as two lowercase digits, and `to_lower_hex_prefix` renders at most a
+requested number of leading bytes for callers that want a truncated digest
+suffix. Both are `pub(crate)`: identifier rendering is an implementation
+detail, not part of the public contract.
+
+Call these instead of `format!("{:x}", digest)` or a hand-rolled nibble loop.
+`sha2` 0.11 returns `hybrid_array::Array<u8, _>` from `finalize` and `digest`,
+and that type does not implement `core::fmt::LowerHex`, so `{:x}` does not
+compile; `&digest` coerces to `&[u8]` through `Deref`, so the encoder accepts a
+finalized digest directly. The encoder holds no digest knowledge — callers
+hash, then encode. Prefer `to_lower_hex_prefix` over indexing or slicing a
+digest, because `clippy::indexing_slicing` and `clippy::string_slice` are
+denied.
 
 ### Dependency management
 
@@ -157,13 +207,47 @@ transport code directly.
   gateway error mapping.
 - `createFixtureTaskGateway` is the default local and test adapter. It keeps
   task state in memory, serializes queued operations over that shared state,
-  and preserves fixture-first development until the live HTTP gateway is
-  selected in later roadmap work.
+  and supports fixture-first development. The HTTP gateway is also available as
+  an opt-in mode for the browser flow described below.
+
+Run `make frontend-e2e` to exercise the browser paths. Playwright starts the
+fixture app on port 4173 for the `chromium` project and an HTTP-mode app on
+port 4174 for `http-chromium`, with `VITE_TASK_GATEWAY_MODE=http` and
+`VITE_CORBUSIER_API_BASE_URL=/api/v1`. The HTTP flow intercepts API requests
+with Playwright, so it needs no live backend. The fixture remains the default
+gateway mode. Roadmap item 4.4.2 is complete; live task UI work remains in
+pending item 4.4.3.
 
 The shipped `4.4.1` slice boundary is recorded in
 [`corbusier-design.md`](corbusier-design.md#713-repository-owned-frontend-workspace-boundary).
 The Whitaker user's guide remains a tooling guide for the Rust lint runner and
 does not describe these frontend-only APIs.
+
+### Frontend linting
+
+`make frontend-lint` runs Biome and then Oxlint in `frontend-pwa`. Oxlint uses
+the recommended Unicorn profile and the pinned `ai-deslop` plugin with
+type-aware rules enabled. The exact versions and the one rule conflict are
+recorded in [ADR 013](adrs/adr-0013-frontend-linting-strategy.md).
+
+Runtime schemas belong at input boundaries. Frontend transport responses and
+tooling configuration are parsed before callers rely on their shape; keep
+unchecked shape tests and type assertions out of these paths.
+
+The lint command supplements the existing Biome checks. Run
+`make frontend-typecheck`, `make frontend-docs-check`, and `make frontend-test`
+for the separate TypeScript, TypeDoc, and behavioural validation gates.
+
+The semantic command regression suite creates temporary project fixtures and
+copies the script under test into each fixture. Its setup helpers belong only
+to that suite; production scripts do not depend on them. The audit command
+tests provide a temporary `bun` executable through the child process's path to
+exercise exit and signal handling without changing the parent environment.
+
+The HTTP task gateway unit tests use a file-local envelope replacement helper
+for cases that vary one JSON field. It creates a fresh response for each test,
+while callers state their expected results. Keep it in that test module; other
+adapter and command tests use their own fixtures.
 
 ### TypeScript type checking for tests
 
@@ -177,6 +261,8 @@ the checked surface to include `src/`, `tests/`, `vite.config.ts`,
 The separate test pass is required because tests and test configuration use
 different inclusion patterns and ambient types from the production application
 sources, while still depending on the application `src/` tree.
+
+Vitest includes `.test.mjs` files under `src/` alongside TypeScript tests.
 
 `make frontend-docs-check` runs `bun run docs:check` inside `frontend-pwa`:
 TypeDoc's `notDocumented` validation over `frontend-pwa/src`
@@ -197,6 +283,71 @@ checked alongside the accessibility test setup.
 Tests that call `axe(container)` and then
 `expect(results).toHaveNoViolations()` rely on this setup file being listed in
 the accessibility Vitest configuration's `setupFiles`.
+
+## The build standard
+
+Development, test, lint, and typecheck builds use the parallel `rustc` frontend
+(`-Zthreads=8`) and, on Linux, the `mold` linker (`-Clink-arg=-fuse-ld=mold`).
+These are defaults in `.cargo/config.toml`, which Cargo discovers on its own,
+so a bare `cargo build` gets them. `mold` ships for Linux only, so the linker
+flag lives in a Linux-only table and macOS and Windows keep their platform
+linker. Cargo selects one `rustflags` source rather than merging them, so every
+source repeats the same flags apart from the linker.
+
+An assigned `RUSTFLAGS` replaces the configuration's flags, so the Makefile
+recipes that set it compose the standard's flags onto any inherited value (CI's
+`setup-rust` exports one). Two builds are deliberately excluded: coverage
+assigns `RUSTFLAGS` without the fast flags, because a measurement should not
+depend on them, and the release recipe and workflow keep the platform linker,
+because they assign `RUSTFLAGS` (even an empty value displaces the
+configuration). Cargo has no per-profile `rustflags`, so a direct
+`cargo build --release` takes the configuration's flags unless `RUSTFLAGS` is
+assigned too.
+
+On Linux, install `mold` before building: the configuration names it, so a
+build without it fails at link time. CI installs it through `setup-rust`'s
+`install-mold` input. `tests/build_standard_contract.rs` holds the standard. It
+reads the configuration sources, the commands `make -n` prints for each
+development target on a Linux host and a macOS host (each keeping the caller's
+own `RUSTFLAGS`) and for the release target (the coverage exclusion is checked
+in the workflow steps) on a Linux host, and the `setup-rust` steps of the CI
+workflows (each must pass `install-mold`), so a flag lost through a recipe or
+workflow edit fails there. The decision is recorded in
+[ADR 012](adrs/adr-0012-rust-build-standard.md).
+
+### Development build footprint
+
+`[profile.dev]` in `Cargo.toml` sets `incremental = false` and `debug = 0`, and
+`.cargo/config.toml` sets the native `[unstable] embed-metadata = false` key
+(available from the 2026-07-31 nightlies). To debug, set
+`CARGO_PROFILE_DEV_DEBUG=true`; to rebuild incrementally, set
+`CARGO_INCREMENTAL=1`. `tests/build_footprint_contract.rs` parses all three
+settings.
+
+### Parsing string-backed types
+
+String-backed domain types (roles, statuses, identifiers and the like) parse
+through `std::str::FromStr`, so call `value.parse::<T>()` or
+`T::from_str(text)` with `std::str::FromStr` in scope. They previously
+implemented `TryFrom<&str>`; the current Clippy pedantic group (`TryFrom<str>`
+could be `FromStr`) asks for the standard parsing trait, and the call sites
+moved with it. Types that convert from owned `String` values keep
+`TryFrom<String>`.
+
+### Cranelift
+
+LLVM is the default codegen backend here, and Cranelift is disabled and opt-in
+only. Review is due 14 May 2027 under the
+[concordat ADR-0004](https://github.com/leynos/concordat/blob/main/docs/adrs/adr-0004-cranelift-is-not-part-of-the-rust-build-standard.md).
+The `[profile.dev] codegen-backend = "cranelift"` selection in
+`.cargo/config.toml` is commented out, so it is disabled. Opting in is a
+persistent change: uncommenting it also needs `SELECTED` set to `true` in
+`tests/build_standard_support/cranelift.rs`. The `[unstable] codegen-backend`
+key, the component and the `cranelift: 'true'` Whitaker input stay. Cranelift
+does not unwind, so no test may rely on a caught panic under it. An inherited
+`CARGO_PROFILE_DEV_CODEGEN_BACKEND` can still select Cranelift for ordinary
+builds. The coverage action clears it and `CARGO_PROFILE_TEST_CODEGEN_BACKEND`,
+and forces LLVM when Cranelift is selected, because instrumentation needs LLVM.
 
 ## Frontend task slice APIs
 
@@ -308,26 +459,96 @@ Using `BearerToken` rather than a bare `&str` reduces string-argument
 saturation and makes the intended role of each parameter unambiguous at call
 sites.
 
+### Process-wide environment and working directory
+
+Rust tests must not change the process-wide environment or working directory,
+because that forces the runner to serialize them. `clippy.toml` disallows
+`std::env::set_var`, `std::env::remove_var` and `std::env::set_current_dir`.
+Inject an environment object, or isolate the change to a subprocess
+(`Command::env`, `Command::current_dir`). The PostgreSQL cluster fixture uses
+`pgtestkit`'s documented shared fixture and exposes no environment-mutating
+helper such as `EnvVarGuard`; tests that need an explicit environment use
+`pgtestkit`'s injected-environment constructors.
+
 ### PostgreSQL test cluster (`tests/postgres/cluster`)
 
-The PostgreSQL tests run on an embedded cluster provided by
-`pg-embed-setup-unpriv` 0.6.3 with the `diesel-support` and `async-api`
-features; CI has no database service. Each test is its own process under
-nextest, and the suite shares one cluster across those processes: the first
-process runs `initdb`, and later processes find the initialized directory and
-only start the server.
+The PostgreSQL tests run on an embedded cluster provided by `pgtestkit` 0.9.1
+as a dev-dependency; CI has no database service. The branch ships 0.9.1, which
+removes the YAML parser dependency and its `serde-saphyr`/`smallvec` 2.x chain
+from the lockfile. `pgtestkit` owns the privileged worker lifecycle through its
+sibling `pg_worker` binary, replacing the retired local worker and the
+in-process `postgresql_embedded` path.
 
-`pg-embed-setup-unpriv` 0.5 shared one derived data directory by default. From
-0.6 every process gets a directory of its own, which would make all 118
-PostgreSQL tests run `initdb` and exceed the nextest limit (see
-`leynos/pg-embed-setup-unpriv#306`). `worker_env_changes` in
-`tests/postgres/cluster/env_utils.rs` therefore sets `PG_DATA_DIR` and
-`PG_RUNTIME_DIR` to the `data` and `install` children of
-`<temp dir>/corbusier-pg-embed-<effective uid>`, before the bootstrap. The
-effective user ID keeps users on one host apart. A `PG_DATA_DIR` set by the
-caller wins and nothing is pinned; a caller's `PG_RUNTIME_DIR` is kept. Remove
-the pinning only if the crate gains a supported way to share a cluster across
-processes or the suite stops using one process per test.
+`tests/postgres/cluster` exposes the shared cluster through
+`pgtestkit::fixtures::shared_cluster_handle` on a scoped OS thread. The
+synchronous constructor builds and owns a runtime, so calling it on a dedicated
+thread keeps it clear of any active Tokio runtime. Each test cluster gets its
+own data directory under the user's pgtestkit root, while the PostgreSQL
+installation tree is shared; pgtestkit's setup lock serializes installation
+only, so tests run at the default nextest parallelism without a serial test
+group. There is no local `PG_DATA_DIR` or `PG_RUNTIME_DIR` pinning, port
+reservation, or stale-PID cleanup. Cross-process cluster sharing remains an
+upstream limitation
+(<https://github.com/leynos/pg-embed-setup-unpriv/issues/517>); each test
+process currently bootstraps its own cluster and creates its own template.
+
+Per-test isolation uses the library template helpers: `ensure_template` calls
+`ClusterHandle::ensure_template_exists` with the repository migrations, and
+each test clones a temporary database with
+`ClusterHandle::temporary_database_from_template`. The blocking
+`postgres`-client helpers in `pgtestkit` 0.9.1 cannot run on a Tokio worker
+thread, so tests call them through one shared `run_blocking` wrapper
+(`tokio::task::spawn_blocking`). The temporary-database guard starts a
+dedicated cleanup thread before creating the database and hands it to that
+thread from `Drop`, which waits for synchronous cleanup to finish. Both are
+interim adaptations to the missing async database API in upstream issue
+<https://github.com/leynos/pg-embed-setup-unpriv/issues/515>; remove them once
+that issue ships. The guard relies on the library's `Drop` implementation and
+does not call the consuming `drop_database` or `force_drop` methods.
+
+Worker and library versions are checked from `Cargo.lock` rather than assumed:
+
+- `make prepare-pg-worker` installs the pinned release archive with
+  `cargo binstall --strategies crate-meta-data,quick-install pgtestkit@<version>`
+  into an explicit install root (`PGTESTKIT_INSTALL_ROOT`, resolved from
+  `CARGO_INSTALL_ROOT`, then `CARGO_HOME`, then `~/.cargo`), which places both
+  `pgtestkit` and the matching `pg_worker` in that root's `bin` directory. It
+  writes `.pgtestkit-install` beside those installed binaries with format
+  version `2`, the locked version, and the SHA-256 digest of each binary, then
+  runs the check again. The stamp is therefore bound to what binstall
+  installed, not to whichever pair an earlier `PATH` directory happens to
+  shadow. Because `pg_worker` has no version query in 0.9.1
+  ([upstream #522](https://github.com/leynos/pg-embed-setup-unpriv/issues/522)),
+  that stamp records that both files came from the same release install.
+- `make check-pgtestkit-tools` verifies that `.pgtestkit-install` declares stamp
+  format `2`, that `pgtestkit --version` matches the locked version, that the
+  selected `pg_worker` is an executable sibling of `pgtestkit` (from
+  `PG_EMBEDDED_WORKER` or `PATH`), and that both binaries still match the
+  digests in the stamp. Format `2` rejects legacy stamps that an earlier recipe
+  could have written from a shadowing `PATH` pair, so `make prepare-pg-worker`
+  reinstalls instead of trusting them.
+- `make test` depends on `check-pgtestkit-tools` and passes the resolved
+  worker path to the test process through `PG_EMBEDDED_WORKER`. This stops the
+  library's lookup from preferring a stale `target/debug/pg_worker` beside the
+  test executable over the verified worker. CI caches the binaries, the install
+  stamp, and the PostgreSQL binary cache under a `pgtestkit-v2-...` key so a
+  repaired stamp can be saved, runs both make targets before coverage, and
+  never builds a worker from source.
+
+The embedded PostgreSQL installation is warmed through `PG_BINARY_CACHE_DIR`
+with `make warm-postgres`, which runs the `pgtestkit` setup binary against a
+throwaway runtime and data directory whose parent is made traversable for the
+unprivileged worker. The binary selection and runtime preflight are documented
+in the [pgtestkit users' guide](pgtestkit-users-guide.md). Ubuntu 24.04 is the
+supported CI image and requires `libxml2`, `libgssapi-krb5-2`, `libc-bin` and
+`tzdata`; current archives on Ubuntu 26.04 lack `libxml2.so.2` and fail the
+preflight. Diesel links against the system `libpq`, so CI also installs
+`libpq-dev`.
+
+The cluster fixtures continue to cover the time-zone regression: a connection
+that sets `TimeZone=UTC` succeeds on a fresh installation because the bundled
+time-zone data is extracted correctly. `timezone_tests` asserts this through
+the public cluster fixture without repairing any installed data.
 
 ## Dependency audit
 
@@ -356,7 +577,9 @@ exposure, and the trigger for re-review:
 
 - Node.js advisories are suppressed by an entry in
   `frontend-pwa/security/audit-exceptions.json`, which requires an expiry date
-  and is enforced by `frontend-pwa/scripts/run-audit.mjs`.
+  and is enforced by `frontend-pwa/scripts/run-audit.mjs`. The minimatch
+  entries there cite their tracking issue
+  (<https://github.com/leynos/corbusier/issues/323>) as the current example.
 - Rust advisories are suppressed by an `ignore` entry in `.cargo/audit.toml`
   with a dated block (see
   [clearing a Rust advisory](#clearing-a-rust-advisory)), paired with a
@@ -497,15 +720,39 @@ The pytest modules that remain:
 - `workflow_loader.py` is the only parser. It refuses a mapping that declares a
   key twice, because PyYAML otherwise keeps the last value silently, and it
   reads `.yml` and `.yaml` in any case.
+- `workflow_loader_test.py` proves the strict loader against constructed
+  workflow files, including duplicate keys and upper-case extensions.
 - `workflow_reading.py` reads triggers as a scalar, a sequence or a mapping,
   under both the `on` string key and the boolean YAML 1.1 makes of it, and
   refuses a workflow declaring both; it also reads jobs, steps and calls.
+- `workflow_reading_test.py` proves those readings against constructed workflow
+  trees that exercise each accepted and refused shape.
+- `shared_actions_pin.py` reads every `leynos/shared-actions` reference and
+  call across the workflows.
 - `shared_actions_pin_test.py` requires every `leynos/shared-actions`
   reference, step or reusable workflow, to pin the same full commit SHA. The
   actions are developed together, so a tree pinning them at different commits
   runs a combination nobody has run. The owner and repository name are matched
   case-insensitively, as GitHub resolves them. A Dependabot group bump moves
   every reference together, so the rule costs nothing on that path.
+- `interrogate_gate_test.py` proves the docstring-coverage gate in `make lint`
+  keeps `interrogate` at a 100% threshold with a `MISSED`-row guard and that CI
+  installs `uv` before `make lint`.
+- `pgtestkit_fixture.py` copies the repository `Makefile` into a temporary
+  project and runs it with a stub `cargo` executable. `fixture_project`,
+  `run_make`, `write_shadow_pair`, `remove_shadow_pair`, `stamp_text`,
+  `write_executable` and `sha256` build the shadowing `PATH` pair, install-root
+  layout and format-2 stamp expectations.
+- `pgtestkit_tools_test.py` proves the `check-pgtestkit-tools`,
+  `prepare-pg-worker`, `test` and workflow-cache contracts against the
+  `Makefile` and both workflow files, including release-archive installation,
+  stamp verification, shadowed binaries and the supported Ubuntu image.
+- `pgtestkit_guards_test.py` proves fixture isolation from inherited install
+  and `CARGO` exports, worker selection during a combined
+  `make prepare-pg-worker test`, warm-up permissions and the empty-cache guard,
+  and tool-check rejection of external, mismatched and non-executable workers.
+
+`make test-workflow-contracts` runs these modules with the others.
 
 Each reading is proved against constructed trees in the `*_test.py` modules
 beside it. The contracts load no Rust and need only `uv`; the Makefile pins
@@ -545,20 +792,3 @@ Two halves matter, and each fails in a way nothing else would notice.
 repository to carry a token, and the ones here automate pull-request
 housekeeping rather than building, so cancelling one mid-flight is a hazard
 with no minutes to win.
-
-### The cancellation contract
-
-The rules live in `tests/workflow_contracts/concurrency_rules.py`, as functions
-over a parsed workflow. `concurrency_test.py` holds this repository's workflows
-to them: for every workflow a `pull_request` event starts, a concurrency group
-is declared, the group is exactly the expression above, and
-`cancel-in-progress` is exactly the expression above. Discovery reads triggers
-through `workflow_reading.triggers`, which refuses a missing `on:`, a shape it
-cannot model and a workflow declaring both `on` keys, so no workflow leaves
-discovery in silence. A floor test asserts that discovery still finds `ci.yml`,
-so a broken read cannot empty the list and turn the rest into a vacuous pass.
-
-`concurrency_rules_test.py` drives the same functions with constructed
-workflows: every trigger form under both key spellings, the refused shapes, and
-each wrong group, shorthand block and unconditioned cancellation the rules must
-reject. Run both with `make test-workflow-contracts`.

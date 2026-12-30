@@ -45,7 +45,7 @@ _Figure 1: Simplified Corbusier repository layout._
 | `frontend-pwa/`               | Progressive web application source, tests, tooling, and generated distribution output.                    |
 | `migrations/`                 | Diesel database migrations for persistent Corbusier state.                                                |
 | `scripts/`                    | Repository scripts and support SQL used by maintainer workflows.                                          |
-| `src/`                        | Rust library, binary, adapters, domain modules, and worker entry points.                                  |
+| `src/`                        | Rust library, binary, adapters, and domain modules.                                                       |
 | `tests/`                      | Integration, behavioural, fixture, helper, in-memory, and PostgreSQL test support.                        |
 | `AGENTS.md`                   | Normative agent and contributor instructions for this repository.                                         |
 | `Cargo.toml` and `Cargo.lock` | Rust workspace manifest and locked dependency graph.                                                      |
@@ -59,8 +59,8 @@ _Table 1: Repository paths and their responsibilities._
 Rust source code lives under `src/`. Feature-oriented modules such as
 `agent_backend`, `context`, `health`, `hook_engine`, `http_api`, `message`,
 `task`, `tenant`, and `tool_registry` keep domain logic close to the adapters
-and helpers that serve that feature. Binary and worker entry points live in
-`src/main.rs`, `src/bin/`, and `src/worker.rs`.
+and helpers that serve that feature. The binary entry point lives in
+`src/main.rs`.
 
 Integration and behavioural coverage lives under `tests/`. Scenario entry
 points sit beside step modules, fixtures, in-memory adapters, PostgreSQL

@@ -15,7 +15,7 @@ mod helpers;
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
     BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, other_tenant_ctx, postgres_cluster,
-    test_request_ctx,
+    temporary_database_from_template, test_request_ctx,
 };
 use helpers::{
     AgentSessionInsert, ContextSnapshotId, ContextSnapshotInsert, CrossTenantField, HandoffInsert,
@@ -74,12 +74,12 @@ async fn context(
 ) -> Result<TenantConstraintContext, BoxError> {
     let cluster = postgres_cluster?;
     ensure_template(cluster).await?;
-    let temp_db = cluster
-        .temporary_database_from_template(
-            &format!("tenant_schema_constraints_{}", Uuid::new_v4()),
-            TEMPLATE_DB,
-        )
-        .await?;
+    let temp_db = temporary_database_from_template(
+        cluster,
+        &format!("tenant_schema_constraints_{}", Uuid::new_v4()),
+        TEMPLATE_DB,
+    )
+    .await?;
     Ok(TenantConstraintContext { temp_db })
 }
 

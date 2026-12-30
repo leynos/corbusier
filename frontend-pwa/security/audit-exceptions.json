@@ -1,1 +1,20 @@
-[]
+[
+  {
+    "id": "MINIMATCH_GLOBPARTS_DOS_2026_11",
+    "package": "@corbusier/frontend-pwa",
+    "advisory": "GHSA-g3hv-75wg-m249",
+    "introducedBy": "typedoc",
+    "reason": "Development-time tooling only. minimatch reaches the tree only through typedoc, a dev-only docs tool, which requires minimatch ^10.2.5. It matches globs from this repository's own typedoc configuration, never untrusted input. The patched releases are 11.0.1 (GHSA-g3hv-75wg-m249) and 11.0.8 (GHSA-c859-jr93-m5j4); every 10.x release is affected. minimatch 11 breaks typedoc 0.28.20 (`bun run docs:check` exits 6 with `TypeError: mini.matchOne is not a function`), so an override cannot be taken. Tracked in https://github.com/leynos/corbusier/issues/323. Remove this entry once typedoc accepts minimatch 11.",
+    "addedAt": "2026-12-12",
+    "expiresAt": "2027-01-11"
+  },
+  {
+    "id": "MINIMATCH_ESCAPE_LITERAL_2026_12",
+    "package": "@corbusier/frontend-pwa",
+    "advisory": "GHSA-c859-jr93-m5j4",
+    "introducedBy": "typedoc",
+    "reason": "Development-time tooling only. minimatch reaches the tree only through typedoc, a dev-only docs tool, which requires minimatch ^10.2.5. It matches globs from this repository's own typedoc configuration, never untrusted input. The patched releases are 11.0.1 (GHSA-g3hv-75wg-m249) and 11.0.8 (GHSA-c859-jr93-m5j4); every 10.x release is affected. minimatch 11 breaks typedoc 0.28.20 (`bun run docs:check` exits 6 with `TypeError: mini.matchOne is not a function`), so an override cannot be taken. Tracked in https://github.com/leynos/corbusier/issues/323. Remove this entry once typedoc accepts minimatch 11.",
+    "addedAt": "2026-12-12",
+    "expiresAt": "2027-01-11"
+  }
+]

@@ -1,19 +1,20 @@
 //! Concurrency behaviour tests for orchestrated agent turns against `PostgreSQL`.
 
-use chrono::Duration;
+use std::time::Duration as StdDuration;
+
 use corbusier::agent_backend::{
-    domain::{TurnExecutionRequest, TurnExecutionResult, TurnSession, TurnSessionStatus},
+    domain::{BackendId, TurnExecutionRequest, TurnSession},
     ports::TurnSessionRepositoryError,
-    services::{
-        AgentTurnOrchestrationError, AgentTurnOrchestratorConfig, AgentTurnOrchestratorPorts,
-        AgentTurnOrchestratorService, ExecuteAgentTurnRequest,
-    },
+    services::{AgentTurnOrchestrationError, ExecuteAgentTurnRequest},
 };
 use rstest::rstest;
-use std::time::Duration as StdDuration;
 use uuid::Uuid;
 
-use super::common::{OrchestrationContext, context, ensure_conversation_exists, register_backend};
+use super::common::{
+    OrchestrationContext, context, ensure_conversation_exists, queue_turn_responses,
+    register_backend, single_active_session,
+};
+use super::paused_runtime::race_paused_session_creation;
 use crate::postgres::helpers::BoxError;
 
 #[rstest]
@@ -25,13 +26,7 @@ async fn postgres_serializes_concurrent_calls_for_same_session_key(
     let backend_id = register_backend(&ctx, "claude_code_sdk").await?;
     let conversation_id = Uuid::new_v4();
     ensure_conversation_exists(&ctx, conversation_id).await?;
-
-    ctx.runtime
-        .queue_turn_result(TurnExecutionResult::new("first", Vec::new()))
-        .map_err(|err| Box::new(err) as BoxError)?;
-    ctx.runtime
-        .queue_turn_result(TurnExecutionResult::new("second", Vec::new()))
-        .map_err(|err| Box::new(err) as BoxError)?;
+    queue_turn_responses(&ctx, &["first", "second"])?;
 
     let first_request = ExecuteAgentTurnRequest::new(
         backend_id,
@@ -68,26 +63,7 @@ async fn postgres_serializes_concurrent_calls_for_same_session_key(
         .map_err(|err| Box::new(err) as BoxError)?;
     assert_eq!(created_sessions.len(), 1);
 
-    let active_sessions = ctx
-        .session_repository
-        .all_sessions()
-        .map_err(|err| Box::new(err) as BoxError)?
-        .into_iter()
-        .filter(|session| {
-            session.backend_id() == backend_id
-                && session.conversation_id() == conversation_id
-                && session.status() == TurnSessionStatus::Active
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        active_sessions.len(),
-        1,
-        "expected exactly one active session row for the slot"
-    );
-    let active_session = active_sessions
-        .into_iter()
-        .next()
-        .expect("Expected exactly one active session to exist");
+    let active_session = single_active_session(&ctx, backend_id, conversation_id)?;
     assert_eq!(active_session.turn_count(), 2);
     Ok(())
 }
@@ -101,13 +77,7 @@ async fn concurrent_execute_turn_creates_single_active_session(
     let backend_id = register_backend(&ctx, "concurrent_test_backend").await?;
     let conversation_id = Uuid::new_v4();
     ensure_conversation_exists(&ctx, conversation_id).await?;
-
-    ctx.runtime
-        .queue_turn_result(TurnExecutionResult::new("response-a", Vec::new()))
-        .map_err(|err| Box::new(err) as BoxError)?;
-    ctx.runtime
-        .queue_turn_result(TurnExecutionResult::new("response-b", Vec::new()))
-        .map_err(|err| Box::new(err) as BoxError)?;
+    queue_turn_responses(&ctx, &["response-a", "response-b"])?;
 
     let first_request = ExecuteAgentTurnRequest::new(
         backend_id,
@@ -117,23 +87,7 @@ async fn concurrent_execute_turn_creates_single_active_session(
         backend_id,
         TurnExecutionRequest::new(conversation_id, "second turn", Vec::new()),
     );
-    let second_service = AgentTurnOrchestratorService::with_config(
-        AgentTurnOrchestratorPorts {
-            backend_registry: ctx.backend_registry.clone(),
-            turn_sessions: ctx.session_repository.clone(),
-            runtime: ctx.runtime.clone(),
-            tool_router: ctx.router.clone(),
-            clock: ctx.clock.clone(),
-        },
-        AgentTurnOrchestratorConfig::new(Duration::minutes(5))
-            .map_err(|err| Box::new(err) as BoxError)?,
-    );
-
-    let (first_result, second_result) = tokio::join!(
-        ctx.service.execute_turn(&ctx.ctx, first_request),
-        second_service.execute_turn(&ctx.ctx, second_request)
-    );
-    let results = [first_result, second_result];
+    let results = race_paused_session_creation(&ctx, [first_request, second_request]).await?;
     let success_count = results.iter().filter(|result| result.is_ok()).count();
     assert_eq!(
         success_count, 1,
@@ -155,30 +109,10 @@ async fn concurrent_execute_turn_creates_single_active_session(
         "expected exactly one concurrent execute_turn call to fail with an active-session conflict"
     );
     let winning_response = results
-        .into_iter()
-        .find_map(Result::ok)
+        .iter()
+        .find_map(|result| result.as_ref().ok())
         .ok_or_else(|| Box::new(std::io::Error::other("expected a successful turn")) as BoxError)?;
-
-    let active_sessions = ctx
-        .session_repository
-        .all_sessions()
-        .map_err(|err| Box::new(err) as BoxError)?
-        .into_iter()
-        .filter(|session| {
-            session.backend_id() == backend_id
-                && session.conversation_id() == conversation_id
-                && session.status() == TurnSessionStatus::Active
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        active_sessions.len(),
-        1,
-        "expected exactly one active session row for the slot"
-    );
-    let active_session = active_sessions
-        .into_iter()
-        .next()
-        .expect("Expected exactly one active session to exist");
+    let active_session = single_active_session(&ctx, backend_id, conversation_id)?;
     assert_eq!(
         active_session.id(),
         winning_response.session_id(),
@@ -198,13 +132,7 @@ async fn postgres_serializes_concurrent_calls_with_different_backends_same_conve
     let backend_2 = register_backend(&ctx, "backend_beta").await?;
     let conversation_id = Uuid::new_v4();
     ensure_conversation_exists(&ctx, conversation_id).await?;
-
-    ctx.runtime
-        .queue_turn_result(TurnExecutionResult::new("turn_1", Vec::new()))
-        .map_err(|err| Box::new(err) as BoxError)?;
-    ctx.runtime
-        .queue_turn_result(TurnExecutionResult::new("turn_2", Vec::new()))
-        .map_err(|err| Box::new(err) as BoxError)?;
+    queue_turn_responses(&ctx, &["turn_1", "turn_2"])?;
     ctx.runtime
         .queue_execute_delay(StdDuration::from_millis(100))
         .map_err(|err| Box::new(err) as BoxError)?;
@@ -245,37 +173,7 @@ async fn postgres_serializes_concurrent_calls_with_different_backends_same_conve
         "expected 2 runtime sessions (one per backend)"
     );
 
-    let all_sessions = ctx
-        .session_repository
-        .all_sessions()
-        .map_err(|err| Box::new(err) as BoxError)?;
-    let conversation_sessions: Vec<_> = all_sessions
-        .into_iter()
-        .filter(|session| session.conversation_id() == conversation_id)
-        .collect();
-    assert_eq!(
-        conversation_sessions.len(),
-        2,
-        "expected 2 sessions for the conversation (one per backend)"
-    );
-
-    let backend_ids: std::collections::HashSet<_> = conversation_sessions
-        .iter()
-        .map(TurnSession::backend_id)
-        .collect();
-    assert_eq!(
-        backend_ids.len(),
-        2,
-        "expected sessions for 2 distinct backends"
-    );
-    assert!(
-        backend_ids.contains(&backend_1),
-        "expected session for backend_1"
-    );
-    assert!(
-        backend_ids.contains(&backend_2),
-        "expected session for backend_2"
-    );
+    assert_distinct_backend_sessions(&ctx, backend_1, backend_2, conversation_id)?;
 
     let execution_records = ctx
         .runtime
@@ -295,5 +193,45 @@ async fn postgres_serializes_concurrent_calls_with_different_backends_same_conve
         "expected different backends sharing a conversation to execute without overlap under conversation-scoped execution locks"
     );
 
+    Ok(())
+}
+
+fn assert_distinct_backend_sessions(
+    context: &OrchestrationContext,
+    backend_1: BackendId,
+    backend_2: BackendId,
+    conversation_id: Uuid,
+) -> Result<(), BoxError> {
+    let all_sessions = context
+        .session_repository
+        .all_sessions()
+        .map_err(|err| Box::new(err) as BoxError)?;
+    let conversation_sessions: Vec<_> = all_sessions
+        .into_iter()
+        .filter(|session| session.conversation_id() == conversation_id)
+        .collect();
+    let session_count = conversation_sessions.len();
+    if session_count != 2 {
+        return Err(Box::new(std::io::Error::other(format!(
+            "expected 2 sessions for the conversation (one per backend), found {session_count}"
+        ))) as BoxError);
+    }
+
+    let backend_ids: std::collections::HashSet<_> = conversation_sessions
+        .iter()
+        .map(TurnSession::backend_id)
+        .collect();
+    let backend_count = backend_ids.len();
+    if backend_count != 2 {
+        return Err(Box::new(std::io::Error::other(format!(
+            "expected sessions for 2 distinct backends, found {backend_count}"
+        ))) as BoxError);
+    }
+    if !backend_ids.contains(&backend_1) {
+        return Err(Box::new(std::io::Error::other("expected session for backend_1")) as BoxError);
+    }
+    if !backend_ids.contains(&backend_2) {
+        return Err(Box::new(std::io::Error::other("expected session for backend_2")) as BoxError);
+    }
     Ok(())
 }

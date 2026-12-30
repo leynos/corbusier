@@ -85,9 +85,9 @@ to dive into the design and roadmap:
 - PostgreSQL 15+ if you plan to run the `PostgreSQL`-backed adapters or apply
   the tenant-schema migrations. The current schema uses
   `ON DELETE SET NULL (column_name)`, which requires `PostgreSQL` 15 or newer.
-- `make fmt` and `make check-fmt` run `mdtablefix` (version 0.6.0, the same
+- `make fmt` and `make check-fmt` run `mdtablefix` (version 0.6.1, the same
   release CI installs); install it once with
-  `cargo install --locked mdtablefix --version 0.6.0`. `make fmt` also runs
+  `cargo install --locked mdtablefix --version 0.6.1`. `make fmt` also runs
   `markdownlint-cli2`, which CI provides through its GitHub action; locally
   install it with `bun install -g markdownlint-cli2` (or `npm install -g`).
 
@@ -150,6 +150,7 @@ The project enforces strict code quality standards:
 
 - Comprehensive Clippy linting (pedantic mode with additional deny rules)
 - Whitaker Dylint checks layered into `make lint`
+- Python docstring coverage (`make interrogate`, run by `make lint`; needs `uv`)
 - Mandatory code formatting via `cargo fmt`
 - Full test coverage requirements
 - British English with Oxford spelling in documentation, enforced by a pinned

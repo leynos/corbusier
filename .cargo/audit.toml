@@ -11,17 +11,26 @@
 # An entry is a deferral, not a fix. Removing the cause removes the entry.
 #
 # advisory: RUSTSEC-2026-0258
-# expires-at: 2026-12-17
+# expires-at: 2027-03-19
 # justification: h2 0.3.27, unbounded empty DATA frames, fixed in 0.4.16.
 #   `actix-http` is the only dependent and every 3.x release through the
-#   current 3.13.6 requires `h2 ^0.3.27`, so no lockfile move and no in-major
-#   bump reaches 0.4. This repository also pins `actix-http` to 3.12.1 under
-#   the dependency-policy exception recorded in
-#   `docs/dependency-policy-exception-actix-v2a.md`. The remedy is upstream;
-#   the request is drafted and this entry expires three months from
-#   2026-09-17 so the wait is re-examined rather than forgotten.
-#   The full rationale is
+#   current 3.23.2 requires `h2 ^0.3.27`, so no lockfile move and no in-major
+#   bump reaches 0.4. The lockfile resolves an `actix-http` 3.x release, which
+#   still requires `h2 ^0.3.27`. The remedy is upstream; the request is
+#   drafted and this entry expires three months from 2026-12-19 so the wait is
+#   re-examined rather than forgotten. The full rationale is
 #   `docs/dependency-policy-exception-h2-empty-data-frames.md`.
+#
+# advisory: RUSTSEC-2026-0594
+# expires-at: 2027-02-23
+# justification: cookie 0.16.2, fixed in 0.18.3. Every actix-web 4.x release
+#   pins cookie 0.16, and it reaches this workspace through the default
+#   actix-web features declared by actix-v2a (this workspace's own `actix-web`
+#   dependency has dropped the `cookies` feature, since nothing here uses
+#   cookies), so no lockfile move or in-major bump reaches the patched line.
+#   Review on 2027-02-23 or when actix-web 5 ships, whichever comes first.
+#   Removing the entry needs actix-v2a to drop the default `cookies` feature
+#   (if it does not need it); that is tracked in leynos/actix-v2a#206.
 
 [advisories]
-ignore = ["RUSTSEC-2026-0258"]
+ignore = ["RUSTSEC-2026-0258", "RUSTSEC-2026-0594"]

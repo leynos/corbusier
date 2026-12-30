@@ -27,10 +27,10 @@ use super::cluster::TemporaryDatabase;
 /// threshold (project limit is 4).
 struct TestEnv {
     cluster: PostgresCluster,
-    temp_db: TemporaryDatabase,
     repo: PostgresMessageRepository,
     clock: DefaultClock,
     ctx: RequestContext,
+    temp_db: TemporaryDatabase,
 }
 
 #[fixture]
@@ -44,10 +44,10 @@ async fn test_env(
     let (temp_db, repo) = setup_repository(cluster).await?;
     Ok(TestEnv {
         cluster,
-        temp_db,
         repo,
         clock,
         ctx: test_request_context,
+        temp_db,
     })
 }
 

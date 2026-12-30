@@ -436,7 +436,7 @@ Corbusier implements this through:
 - **Dependencies:**
   - Prerequisite Features: F-001 (Conversation Management)
   - System Dependencies: Template engine, command parser
-  - External Dependencies: `minijinja`, `sha2` (0.10.9, SHA-256 for
+  - External Dependencies: `minijinja`, `sha2` (0.11.0, SHA-256 for
     deterministic call-ID generation per the F-004 implementation decision)
   - Integration Requirements: Task service integration, VCS workflow hooks
 
@@ -450,6 +450,10 @@ Corbusier implements this through:
 - Parameter validation is schema-driven and typed (`string`, `number`,
   `boolean`, `select`) with typed errors for unknown parameters, missing
   required parameters, and invalid values.
+- The service groups a command name and its validated parameters in a private,
+  borrowed `CommandScope` for one execution. Rendering, tool-call planning, and
+  expansion helpers in `slash_command.rs` receive this scope; it is not a
+  public or cross-module abstraction.
 - Template expansion and tool-argument rendering use `minijinja`.
 - Deterministic tool-call identifiers are generated from a canonical payload
   string with this exact order and encoding:
@@ -458,7 +462,9 @@ Corbusier implements this through:
   use JSON stringification (`serde_json::Value::to_string()`), and the
   canonical payload is encoded as UTF-8 bytes before hashing.
 - Hash algorithm decision: use SHA-256, take the first 8 digest bytes
-  (big-endian) as a `u64`, and format as `sc-<index>-<16-hex>`.
+  (big-endian) as a `u64`, and format as `sc-<index>-<16-hex>`. The hex suffix
+  is rendered by the shared `src/hex.rs` encoder, which supersedes the local
+  nibble-mapping helper this service previously carried.
 - Compatibility note: existing audit records remain immutable. Readers should
   treat historical call IDs as opaque and accept both legacy and
   SHA-256-derived ID forms without migration.
@@ -1046,6 +1052,11 @@ Table 2.1.5.1: Tenancy and identity feature catalogue.
   sequence order, and each call ID is generated from a delimiter-safe canonical
   payload encoded as UTF-8 bytes before hashing:
   `sha256({"index":<usize>,"tool_name":"<name>","parameters":<canonical-json>})`.
+- Digest bytes are rendered by the shared `src/hex.rs` encoder rather than by
+  `sha2`'s `LowerHex` implementation, which `sha2` 0.11 removed. The rendered
+  identifiers are byte-identical to those produced before the 0.11 adoption, so
+  persisted call IDs remain stable; a unit test pins the identifier for a fixed
+  tool call to a digest computed outside the crate.
 - Tool routing failures are surfaced as typed
   `AgentTurnOrchestrationError::ToolRouting` values and stop turn completion
   before turn-count persistence is incremented.
@@ -1399,9 +1410,11 @@ _Recorded 2026-03-05 during roadmap 2.1.2 implementation._
 - **Stderr log capture** via a `ToolLogStore` port backed by the Rust
   `object_store` crate. Startup stderr and per-tool-call stderr are stored as
   opaque blobs with structured path keys
-  (`tool_logs/{tenant_id}/{server_id}/{kind}/{log_entry_id}.stderr`).
-  References are recorded in audit records. The `tool_log_metadata` table
-  indexes stored blobs for retention sweeps.
+  (`tool_logs/{tenant_id}/{server_id}/{kind}/{log_entry_id}.stderr`). The
+  adapter uses `ObjectStoreExt` for full reads, replacement writes and
+  single-object deletion. Storage options stay behind the port. References are
+  recorded in audit records. The `tool_log_metadata` table indexes stored blobs
+  for retention sweeps.
 - **Stderr log retention policy**: the following limits apply **only** to
   stderr blobs stored via `ToolLogStore` (i.e. files under
   `tool_logs/{tenant_id}/{server_id}/…` and their `tool_log_metadata` rows).
@@ -2164,14 +2177,13 @@ Table 3.3.1-1: Core dependencies.
 | chrono       | 0.4.43  | Date/time handling                           | crates.io |
 | uuid         | 1.19.0  | UUID generation                              | crates.io |
 | thiserror    | 2.0.17  | Error derive macros                          | crates.io |
-| sha2         | 0.10.9  | SHA-256 deterministic call IDs               | crates.io |
+| sha2         | 0.11.0  | SHA-256 deterministic call IDs               | crates.io |
 | minijinja    | 2.16.0  | Template rendering                           | crates.io |
 | async-trait  | 0.1.89  | Async trait support                          | crates.io |
 | mockable     | 3.0.0   | Clock abstraction for testing                | crates.io |
 | diesel       | 2.3.5   | Database ORM (with r2d2 pooling)             | crates.io |
 | bytes        | 1.10.1  | Byte buffer utilities                        | crates.io |
-| object_store | 0.12.0  | Object storage abstraction                   | crates.io |
-| cap-std      | 3.4.5   | Capability-based filesystem                  | crates.io |
+| object_store | 0.14.2  | Object storage abstraction                   | crates.io |
 | futures      | 0.3.31  | Async utilities / combinators                | crates.io |
 | tokio        | 1.49.0  | Async runtime                                | crates.io |
 | tracing      | 0.1.41  | Application diagnostics / structured logging | crates.io |
@@ -2188,12 +2200,15 @@ MCP protocol support will require additional dependencies when implemented:
 
 #### 3.3.3 Development and Testing Dependencies
 
-| Crate                 | Version | Purpose                       | Registry  |
-| --------------------- | ------- | ----------------------------- | --------- |
-| rstest                | 0.26.1  | Parameterized test fixtures   | crates.io |
-| mockall               | 0.14.0  | Mock generation               | crates.io |
-| eyre                  | 0.6.12  | Error reporting for tests     | crates.io |
-| pg-embed-setup-unpriv | 0.3.0   | Embedded PostgreSQL for tests | crates.io |
+Table 3.3.3-1: Development and testing dependencies.
+
+| Crate     | Version | Purpose                       | Registry  |
+| --------- | ------- | ----------------------------- | --------- |
+| rstest    | 0.26.1  | Parameterized test fixtures   | crates.io |
+| mockall   | 0.14.0  | Mock generation               | crates.io |
+| eyre      | 0.6.12  | Error reporting for tests     | crates.io |
+| cap-std   | 4.0.0   | Capability-based filesystem   | crates.io |
+| pgtestkit | 0.9.1   | Embedded PostgreSQL for tests | crates.io |
 
 #### 3.3.4 Version Management Strategy
 
@@ -2294,9 +2309,9 @@ Use the in-memory repository for fast local iteration and unit tests that do
 not need persistence. SQLite is the default zero-configuration local database
 for lightweight development and tests that require a file-backed database. For
 integration tests that need database features (constraints, triggers,
-transactions), use embedded PostgreSQL via `pg-embed-setup-unpriv`. SQLite
-remains a local-only option and is excluded from the production persistence
-layer implementation.
+transactions), use embedded PostgreSQL via `pgtestkit`. SQLite remains a
+local-only option and is excluded from the production persistence layer
+implementation.
 
 #### 3.5.2 Data Persistence Strategies
 

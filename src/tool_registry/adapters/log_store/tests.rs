@@ -290,3 +290,40 @@ async fn sweep_rebuilds_metadata_from_object_store_after_restart() {
         "rebuilt sweep should delete the persisted blob"
     );
 }
+
+/// Default object-store options must replace a blob and return all its bytes.
+#[rstest]
+#[tokio::test]
+async fn replacing_a_log_preserves_full_reads_and_missing_errors(
+    adapter: ObjectStoreLogAdapter,
+) -> ToolLogStoreResult<()> {
+    let ctx = test_request_ctx();
+    let retention = LogRetentionPolicy::default();
+    let capture = LogCaptureContext {
+        clock: &DefaultClock,
+        retention: &retention,
+        tenant_id: ctx.tenant_id(),
+    };
+    let metadata = store_startup_entry(&adapter, &ctx, McpServerId::new(), &capture).await?;
+    let path = metadata.object_path();
+    let replacement = Bytes::from_static(b"short\0log");
+    let request = StoreLogRequest {
+        metadata: &metadata,
+        content: replacement.clone(),
+        retention: &retention,
+    };
+    adapter.store_log(&ctx, &request).await?;
+    assert_eq!(
+        adapter.retrieve_log(&ctx, path).await?,
+        replacement,
+        "reading an overwritten log should return exactly the new bytes"
+    );
+
+    adapter.delete_log(&ctx, path).await?;
+    let missing = adapter.retrieve_log(&ctx, path).await;
+    assert!(
+        matches!(missing, Err(ToolLogStoreError::RetrieveFailed(_))),
+        "reading the deleted blob should report a retrieval failure, got {missing:?}"
+    );
+    Ok(())
+}

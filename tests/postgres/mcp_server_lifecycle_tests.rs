@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::postgres::cluster::TemporaryDatabase;
 use crate::postgres::helpers::{
     BoxError, PostgresCluster, TEMPLATE_DB, ensure_template, other_tenant_ctx, postgres_cluster,
-    test_request_ctx,
+    temporary_database_from_template, test_request_ctx,
 };
 
 type TestService =
@@ -35,9 +35,12 @@ struct McpServerTestContext {
 }
 
 async fn setup_context(cluster: PostgresCluster) -> Result<McpServerTestContext, BoxError> {
-    let db = cluster
-        .temporary_database_from_template(&format!("mcp_servers_{}", Uuid::new_v4()), TEMPLATE_DB)
-        .await?;
+    let db = temporary_database_from_template(
+        cluster,
+        &format!("mcp_servers_{}", Uuid::new_v4()),
+        TEMPLATE_DB,
+    )
+    .await?;
 
     let manager = ConnectionManager::<PgConnection>::new(db.url());
     let pool: McpServerPgPool = diesel::r2d2::Pool::builder()
