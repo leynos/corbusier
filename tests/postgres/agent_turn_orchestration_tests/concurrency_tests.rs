@@ -28,6 +28,13 @@ async fn postgres_serializes_concurrent_calls_for_same_session_key(
     ensure_conversation_exists(&ctx, conversation_id).await?;
     queue_turn_responses(&ctx, &["first", "second"])?;
 
+    // Give the other future a chance to enter the runtime if locking regresses.
+    for _ in 0..2 {
+        ctx.runtime
+            .queue_execute_delay(StdDuration::from_millis(100))
+            .map_err(|err| Box::new(err) as BoxError)?;
+    }
+
     let first_request = ExecuteAgentTurnRequest::new(
         backend_id,
         TurnExecutionRequest::new(conversation_id, "1", Vec::new()),
@@ -64,7 +71,29 @@ async fn postgres_serializes_concurrent_calls_for_same_session_key(
     assert_eq!(created_sessions.len(), 1);
 
     let active_session = single_active_session(&ctx, backend_id, conversation_id)?;
-    assert_eq!(active_session.turn_count(), 2);
+    assert_eq!(active_session.turn_count(), 2, "both turns must complete");
+    let records = ctx
+        .runtime
+        .execution_records()
+        .map_err(|err| Box::new(err) as BoxError)?;
+    let [first, second] = records.as_slice() else {
+        return Err(std::io::Error::other("expected exactly two runtime executions").into());
+    };
+    for record in [first, second] {
+        assert_eq!(
+            &record.runtime_session_id,
+            active_session.runtime_session_handle(),
+            "both executions must belong to the reused session"
+        );
+        assert!(
+            record.started_at < record.completed_at,
+            "each turn must span a non-empty interval"
+        );
+    }
+    assert!(
+        first.completed_at <= second.started_at || second.completed_at <= first.started_at,
+        "runtime executions for the same session must not overlap"
+    );
     Ok(())
 }
 
