@@ -21,12 +21,7 @@ ALTER TABLE tool_log_metadata
         REFERENCES mcp_servers (id)
         ON DELETE CASCADE;
 
-ALTER TABLE tool_call_audit_log
-    ADD CONSTRAINT tool_call_audit_log_server_id_fkey
-        FOREIGN KEY (server_id)
-        REFERENCES mcp_servers (id)
-        ON DELETE CASCADE;
-
+-- The original audit log had no server foreign key.
 DROP INDEX IF EXISTS idx_tool_call_audit_log_server_tenant;
 DROP INDEX IF EXISTS idx_tool_log_metadata_server_tenant;
 DROP INDEX IF EXISTS idx_mcp_tool_catalog_server_tenant;
