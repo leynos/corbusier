@@ -1,5 +1,15 @@
 # User guide
 
+## HTTP listen port
+
+Corbusier listens on port 8080 when `CORBUSIER_PORT` is absent. Set it to a
+decimal port such as `9000` to override the default. Zero asks the operating
+system to allocate a port.
+
+Before upgrading, check deployment overrides. A blank, malformed or
+out-of-range value now stops startup before database setup. Remove the
+variable to select the default, or supply a value from 0 to 65535.
+
 ## Conversation history
 
 Corbusier stores conversation messages as an append-only sequence. History is
