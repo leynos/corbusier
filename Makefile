@@ -40,9 +40,11 @@ WORKFLOW_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python 3.14 \
 # The validator for dated Rust audit exceptions. A variable so the command
 # tests can stand in for it and prove `rust-audit` runs it first.
 AUDIT_EXCEPTIONS ?= uv run scripts/rust_audit_exceptions.py
-# The audit-exception rule's tests need pytest alone.
+# Only the command tests need cmd-mox. Keep it out of the audit itself.
 AUDIT_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python 3.14 \
 	--with pytest==9.0.2 python -m pytest
+AUDIT_COMMAND_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python 3.14 \
+	--with pytest==9.0.2 --with cmd-mox==0.2.0 python -m pytest -p cmd_mox.pytest_plugin
 FRONTEND_DIR ?= frontend-pwa
 FRONTEND_INSTALL_FLAGS ?=
 
@@ -366,7 +368,7 @@ audit-exceptions-test: ## Drive the exception rule and the audit runner over con
 # reachable from `audit` itself: a stand-in `make` that is bypassed would
 # recurse. `lint` reaches them instead.
 audit-commands-test: ## Run the audit commands end to end with a stand-in make
-	@PYTHONPATH=scripts $(AUDIT_PYTEST) scripts/tests/test_audit_commands.py
+	@PYTHONPATH=scripts $(AUDIT_COMMAND_PYTEST) scripts/tests/test_audit_commands.py
 
 rust-audit: audit-exceptions ## Audit the root Cargo.lock for known vulnerabilities
 	$(CARGO) audit
