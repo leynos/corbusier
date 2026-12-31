@@ -8,12 +8,17 @@ excessive-nesting-threshold = 4        # default is off
 
 allow-expect-in-tests = true
 
+# Capture environment inputs once in the executable and inject resolved values.
 # Tests must not change the process-wide environment or working directory: it
 # forces the runner to serialize them. Inject an environment object or isolate
 # the change to a subprocess (`Command::env`, `Command::current_dir`). A site that
 # cannot yet migrate carries `#[expect(clippy::disallowed_methods, reason = ...)]`,
 # which reports itself once the site is gone.
 disallowed-methods = [
+    { path = "std::env::var", reason = "inject a reader at startup or pass resolved settings" },
+    { path = "std::env::var_os", reason = "inject a reader at startup or pass resolved settings" },
+    { path = "std::env::vars", reason = "inject the required settings explicitly" },
+    { path = "std::env::vars_os", reason = "inject the required settings explicitly" },
     { path = "std::env::set_var", reason = "process-wide env mutation; inject an environment or use a subprocess" },
     { path = "std::env::remove_var", reason = "process-wide env mutation; inject an environment or use a subprocess" },
     { path = "std::env::set_current_dir", reason = "process-wide working directory; pass the directory in or use Command::current_dir" },

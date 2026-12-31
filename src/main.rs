@@ -2,7 +2,7 @@
 //!
 //! Starts an HTTP server exposing health-check and core API routes.
 
-use std::sync::Arc;
+use std::{env::VarError, sync::Arc};
 
 use actix_web::{App, HttpServer, web};
 use corbusier::{
@@ -32,6 +32,7 @@ use diesel::{
 };
 use mockable::{Clock, DefaultClock};
 use tracing::info;
+use tracing_subscriber::EnvFilter;
 
 /// Default HTTP listen port.
 const DEFAULT_PORT: u16 = 8080;
@@ -54,23 +55,73 @@ fn listen_port(value: Result<String, std::env::VarError>) -> std::io::Result<u16
     }
 }
 
+/// Resolved application inputs. Never derive debug formatting for credentials.
+struct StartupConfig {
+    /// Validated listen port, including zero for an ephemeral port.
+    port: u16,
+    /// Inputs consumed when assembling API services.
+    api: ApiSettings,
+    /// Application-owned tracing policy.
+    log_filter: EnvFilter,
+}
+
+/// Keep credentials named and exclude them from debug formatting.
+struct ApiSettings {
+    /// Trimmed PostgreSQL connection string.
+    database_url: String,
+    /// Trimmed signing secret for the bearer token authenticator.
+    jwt_secret: String,
+}
+
+impl StartupConfig {
+    /// Resolve all settings before creating a pool or binding a listener.
+    ///
+    /// For example, a reader returning only the two required settings selects
+    /// port 8080 and the default `info` tracing filter.
+    fn resolve(read: impl Fn(&str) -> Result<String, VarError>) -> std::io::Result<Self> {
+        let port = listen_port(read("CORBUSIER_PORT"))?;
+        let database_url = required_env("DATABASE_URL", &read)?;
+        let jwt_secret = required_env("CORBUSIER_JWT_SECRET", &read)?;
+        // Tracing is optional. Preserve the existing fallback for invalid filters.
+        let log_filter = read("RUST_LOG")
+            .ok()
+            .and_then(|value| EnvFilter::try_new(value).ok())
+            .unwrap_or_else(|| EnvFilter::new("info"));
+        Ok(Self {
+            port,
+            api: ApiSettings {
+                database_url,
+                jwt_secret,
+            },
+            log_filter,
+        })
+    }
+}
+
+/// Read one setting at the executable boundary, e.g. `process_setting("RUST_LOG")`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "only the executable composition root reads the process environment"
+)]
+fn process_setting(name: &str) -> Result<String, VarError> {
+    std::env::var(name)
+}
+
 /// Application entry point.
 ///
 /// Starts an Actix Web server on the port specified by the
 /// `CORBUSIER_PORT` environment variable (default 8080).
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
-
-    let port = listen_port(std::env::var("CORBUSIER_PORT"))?;
+    let StartupConfig {
+        port,
+        api,
+        log_filter,
+    } = StartupConfig::resolve(process_setting)?;
+    tracing_subscriber::fmt().with_env_filter(log_filter).init();
 
     let health: Arc<dyn HealthCheck> = Arc::new(SimpleHealthCheck);
-    let api_state = web::Data::new(build_api_state()?);
+    let api_state = web::Data::new(build_api_state(api)?);
     let api_clock = api_state.clock.clone();
 
     info!(port, "Starting Corbusier");
@@ -100,10 +151,9 @@ async fn main() -> std::io::Result<()> {
     .await
 }
 
-fn build_api_state() -> std::io::Result<ApiState> {
-    let database_url = required_env("DATABASE_URL")?;
-    let jwt_secret = required_env("CORBUSIER_JWT_SECRET")?;
-    let pool = build_pg_pool(&database_url)?;
+/// Compose the API with validated inputs, e.g. `build_api_state(settings.api)`.
+fn build_api_state(settings: ApiSettings) -> std::io::Result<ApiState> {
+    let pool = build_pg_pool(&settings.database_url)?;
     let clock = Arc::new(DefaultClock);
 
     let conversation_service = Arc::new(ConversationService::new(
@@ -143,17 +193,27 @@ fn build_api_state() -> std::io::Result<ApiState> {
         task_service,
         tool_service,
         ApiConfig {
-            authenticator: BearerTokenAuthenticator::new(jwt_secret),
+            authenticator: BearerTokenAuthenticator::new(settings.jwt_secret),
             clock: clock as Arc<dyn Clock + Send + Sync>,
         },
     ))
 }
 
-fn required_env(name: &str) -> std::io::Result<String> {
-    let value = std::env::var(name).map_err(|_| {
+/// Resolve a required setting without exposing its contents in diagnostics.
+///
+/// For example, `required_env("KEY", |_| Ok(" value ".into()))` yields `"value"`.
+fn required_env(
+    name: &str,
+    read: impl Fn(&str) -> Result<String, VarError>,
+) -> std::io::Result<String> {
+    let value = read(name).map_err(|error| {
+        let problem = match error {
+            VarError::NotPresent => "missing required environment variable",
+            VarError::NotUnicode(_) => "required environment variable is not Unicode",
+        };
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            format!("missing required environment variable: {name}"),
+            format!("{problem}: {name}"),
         )
     })?;
     let trimmed = value.trim();
@@ -182,7 +242,7 @@ fn build_pg_pool(database_url: &str) -> std::io::Result<PgPool> {
 mod tests {
     //! Distinguish an absent port from malformed configuration.
 
-    use super::listen_port;
+    use super::{StartupConfig, listen_port};
     use rstest::rstest;
     use std::env::VarError;
     use std::io::ErrorKind;
@@ -201,5 +261,59 @@ mod tests {
             expected,
             "only a missing port may select the default"
         );
+    }
+
+    #[rstest]
+    #[case(None, "info")]
+    #[case(Some("debug"), "debug")]
+    #[case(Some("corbusier=invalid-level"), "info")]
+    fn resolves_explicit_settings(
+        #[case] filter: Option<&str>,
+        #[case] expected_filter: &str,
+    ) -> std::io::Result<()> {
+        let settings = StartupConfig::resolve(|key| match key {
+            "CORBUSIER_PORT" => Ok("9000".into()),
+            "DATABASE_URL" => Ok(" database ".into()),
+            "CORBUSIER_JWT_SECRET" => Ok(" signing-key ".into()),
+            "RUST_LOG" => filter.map(String::from).ok_or(VarError::NotPresent),
+            _ => Err(VarError::NotPresent),
+        })?;
+        assert_eq!(settings.port, 9000, "use the injected port");
+        assert!(
+            settings.api.database_url == "database",
+            "trim the database URL"
+        );
+        assert!(
+            settings.api.jwt_secret == "signing-key",
+            "trim the signing key"
+        );
+        assert_eq!(
+            settings.log_filter.to_string(),
+            expected_filter,
+            "preserve valid tracing filters and fall back to info otherwise"
+        );
+        Ok(())
+    }
+
+    #[rstest]
+    fn rejects_invalid_credentials_without_echoing_them(
+        #[values("DATABASE_URL", "CORBUSIER_JWT_SECRET")] invalid_key: &str,
+        #[values(Err(VarError::NotPresent), Ok(" ".into()), Err(VarError::NotUnicode("private".into())))]
+        setting: Result<String, VarError>,
+    ) {
+        let result = StartupConfig::resolve(|key| match key {
+            "CORBUSIER_PORT" => Err(VarError::NotPresent),
+            name if name == invalid_key => setting.clone(),
+            _ => Ok("private".into()),
+        });
+        let error = result.err().expect("invalid credentials must stop startup");
+        assert_eq!(
+            error.kind(),
+            ErrorKind::InvalidInput,
+            "reject invalid input"
+        );
+        let diagnostic = error.to_string();
+        assert!(diagnostic.contains(invalid_key), "name the invalid setting");
+        assert!(!diagnostic.contains("private"), "redact values");
     }
 }
