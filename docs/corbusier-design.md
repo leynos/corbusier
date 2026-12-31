@@ -1410,9 +1410,11 @@ _Recorded 2026-03-05 during roadmap 2.1.2 implementation._
 - **Stderr log capture** via a `ToolLogStore` port backed by the Rust
   `object_store` crate. Startup stderr and per-tool-call stderr are stored as
   opaque blobs with structured path keys
-  (`tool_logs/{tenant_id}/{server_id}/{kind}/{log_entry_id}.stderr`).
-  References are recorded in audit records. The `tool_log_metadata` table
-  indexes stored blobs for retention sweeps.
+  (`tool_logs/{tenant_id}/{server_id}/{kind}/{log_entry_id}.stderr`). The
+  adapter uses `ObjectStoreExt` for full reads, replacement writes and
+  single-object deletion. Storage options stay behind the port. References are
+  recorded in audit records. The `tool_log_metadata` table indexes stored blobs
+  for retention sweeps.
 - **Stderr log retention policy**: the following limits apply **only** to
   stderr blobs stored via `ToolLogStore` (i.e. files under
   `tool_logs/{tenant_id}/{server_id}/…` and their `tool_log_metadata` rows).
@@ -2181,7 +2183,7 @@ Table 3.3.1-1: Core dependencies.
 | mockable     | 3.0.0   | Clock abstraction for testing                | crates.io |
 | diesel       | 2.3.5   | Database ORM (with r2d2 pooling)             | crates.io |
 | bytes        | 1.10.1  | Byte buffer utilities                        | crates.io |
-| object_store | 0.12.0  | Object storage abstraction                   | crates.io |
+| object_store | 0.14.2  | Object storage abstraction                   | crates.io |
 | futures      | 0.3.31  | Async utilities / combinators                | crates.io |
 | tokio        | 1.49.0  | Async runtime                                | crates.io |
 | tracing      | 0.1.41  | Application diagnostics / structured logging | crates.io |
