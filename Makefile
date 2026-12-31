@@ -1,4 +1,4 @@
-.PHONY: help all clean test typecheck build release lint yamllint actionlint fmt check-fmt markdownlint spelling test-workflow-contracts audit-exceptions audit-exceptions-test audit-commands-test nixie local-k8s-up local-k8s-down local-k8s-status local-k8s-logs frontend-install frontend-dev frontend-lint frontend-typecheck frontend-docs-check frontend-test frontend-test-a11y frontend-localizability frontend-semantic frontend-e2e audit audit-node rust-audit interrogate check-pgtestkit-tools prepare-pg-worker warm-postgres
+.PHONY: help all clean check-chart test typecheck build release lint yamllint actionlint fmt check-fmt markdownlint spelling test-workflow-contracts audit-exceptions audit-exceptions-test audit-commands-test nixie local-k8s-up local-k8s-down local-k8s-status local-k8s-logs frontend-install frontend-dev frontend-lint frontend-typecheck frontend-docs-check frontend-test frontend-test-a11y frontend-localizability frontend-semantic frontend-e2e audit audit-node rust-audit interrogate check-pgtestkit-tools prepare-pg-worker warm-postgres
 
 TARGET ?= corbusier
 
@@ -293,6 +293,9 @@ markdownlint: ## Lint Markdown files
 
 spelling: ## Enforce en-GB-oxendict spelling in Markdown prose
 	$(TYPOS_CONFIG_BUILDER) gate --repository .
+
+check-chart: ## Lint, render and validate the Helm chart offline
+	$(WORKFLOW_PYTEST) tests/chart -q
 
 test-workflow-contracts: ## Assert what the workflow files must say
 	$(CV005_CONTRACTS) check --repository .
