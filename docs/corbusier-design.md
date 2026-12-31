@@ -445,6 +445,26 @@ Corbusier implements this through:
 - Slash-command parsing uses a constrained grammar:
   `/<command> key=value key2="quoted value"` with a required leading slash and
   explicit `key=value` parameter tokens.
+- Trim Unicode whitespace and scan the complete input before validating
+  tokens. Outside quotes, Unicode whitespace separates tokens. Single and
+  double quotes can occur within a token and concatenate adjacent fragments.
+  Inside either quote, a backslash escapes the next scalar literally. Only
+  the matching quote closes the fragment. Discard empty tokens, so `k=''`
+  retains an empty value while a standalone empty fragment contributes no
+  token. An open quote or pending escape at the end yields
+  `UnterminatedQuotedValue`. A bare backslash immediately reports
+  `InvalidParameterToken` with the accumulated token through the backslash.
+- After scanning, require a slash followed by a non-empty name. Names and
+  keys contain only ASCII letters, digits, hyphens and underscores. Split
+  each argument at its first equals sign, preserving any subsequent equals
+  signs. Lowercase names and keys in ASCII. Reject the first malformed or
+  duplicate key in input order. Sorted keys stabilize the call-ID payload.
+- Retain the single domain scanner. The test-only comparison with `shlex`
+  1.3.0 shows why. In `/c k=\x` it accepts a bare escape. In `/c k='\x'`
+  and `/c k="\x"` it retains a backslash that Corbusier consumes. An em
+  space between `/c` and `k=x` also fails to split the shell word. Correcting
+  those differences would require tracking quote state twice. The comparison
+  adds no production dependency and never executes input.
 - Command definitions are provided through a dedicated `SlashCommandRegistry`
   port so the domain/service layer remains adapter-agnostic.
 - Parameter validation is schema-driven and typed (`string`, `number`,

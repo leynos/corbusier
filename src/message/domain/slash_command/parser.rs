@@ -164,3 +164,6 @@ fn is_valid_identifier(value: &str) -> bool {
         .chars()
         .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
+
+#[cfg(kani)]
+mod proofs;
