@@ -185,12 +185,12 @@ pub async fn call_read_file_expecting_error(
 }
 
 /// Configures the host to return a successful `read_file` result.
-pub fn setup_success_result(host: &InMemoryMcpServerHost) -> Result<()> {
-    host.set_tool_call_result(
-        McpServerName::new("workspace_tools")?,
-        "read_file",
-        json!({"content": "hello"}),
-    )?;
+pub fn setup_success_result(
+    host: &InMemoryMcpServerHost,
+    ctx: &RequestContext,
+    server_id: crate::tool_registry::domain::McpServerId,
+) -> Result<()> {
+    host.set_tool_call_result(ctx, server_id, "read_file", json!({"content": "hello"}))?;
     Ok(())
 }
 

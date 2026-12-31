@@ -33,6 +33,10 @@ pub struct ToolDiscoveryWorld {
     pub pending_name: Option<String>,
     /// Server command queued for registration.
     pub pending_command: Option<String>,
+    /// Tool results queued until the server has a stable registration ID.
+    pub pending_tool_results: Vec<(String, serde_json::Value)>,
+    /// Tool stderr queued until the server has a stable registration ID.
+    pub pending_tool_stderr: Vec<(String, bytes::Bytes)>,
     /// Last successfully registered/started server.
     pub registered_server: Option<McpServerRegistration>,
     /// Whether the last tool call succeeded.
@@ -66,6 +70,8 @@ impl ToolDiscoveryWorld {
             ),
             pending_name: None,
             pending_command: None,
+            pending_tool_results: Vec::new(),
+            pending_tool_stderr: Vec::new(),
             registered_server: None,
             last_call_succeeded: None,
             last_error: None,

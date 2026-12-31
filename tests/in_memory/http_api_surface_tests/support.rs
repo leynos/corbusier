@@ -75,6 +75,7 @@ async fn build_tool_service(
     let discover_service = tool_service.clone();
 
     bootstrap_file_tools_server(
+        ctx,
         host.as_ref(),
         |request| async move {
             register_lifecycle
