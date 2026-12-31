@@ -212,7 +212,7 @@ def _run_rust_audit(
     """Run the real `rust-audit` recipe with stand-ins for pytest, the validator and cargo.
 
     Run from the repository by default, or from `workspace` with this
-    repository's Makefile, so the `find` in the recipe searches that tree.
+    repository's Makefile, to isolate unrelated manifests.
     """
     directory = ["-C", str(workspace), "-f", str(REPO_ROOT / "Makefile")] if workspace else ["-C", str(REPO_ROOT)]
     environ = {key: value for key, value in os.environ.items() if key not in {"MAKEFLAGS", "MAKELEVEL", "MFLAGS"}}
@@ -256,8 +256,9 @@ def test_rust_audit_runs_the_exception_gate_first_and_stops_on_it(
 
 
 @pytest.mark.parametrize(
-    "pruned",
+    "decoy_path",
     [
+        pytest.param("fixtures/unrelated", id="unrelated-checkout"),
         pytest.param("target/debug/build", id="target"),
         pytest.param("frontend/node_modules/pkg", id="node-modules"),
         pytest.param(".venv/lib/pkg", id="venv"),
@@ -265,22 +266,14 @@ def test_rust_audit_runs_the_exception_gate_first_and_stops_on_it(
         pytest.param(".uv-tools/tool/fixture", id="uv-tools"),
     ],
 )
-def test_rust_audit_reaches_the_workspace_manifest_and_prunes_tool_trees(
-    tmp_path: Path, pruned: str
+def test_rust_audit_runs_once_at_the_workspace_root(
+    tmp_path: Path, decoy_path: str
 ) -> None:
-    """`rust-audit` audits the workspace manifest and skips vendored trees.
-
-    The contract target runs the shared library from a checkout in the
-    repository-local uv cache, and that checkout holds fixture manifests with
-    no targets, which `cargo audit` refuses. A real workspace manifest and a
-    decoy under each pruned directory are created in a scratch tree, the recipe
-    runs there with a stand-in `cargo` that logs where it ran, and only the
-    workspace directory may be logged, so dropping any prune fails its case.
-    """
+    """Nested checkouts and tool caches must never trigger another audit."""
     workspace = tmp_path / "workspace"
     (workspace / "crates/app").mkdir(parents=True)
     (workspace / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-    decoy = workspace / pruned
+    decoy = workspace / decoy_path
     decoy.mkdir(parents=True)
     (decoy / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
     result = _run_rust_audit(

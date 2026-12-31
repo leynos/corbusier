@@ -559,7 +559,10 @@ make audit
 ```
 
 `make audit` runs both `make audit-node` (Bun/Node.js) and `make rust-audit`
-(Cargo) in sequence. Either sub-target may be invoked individually.
+(Cargo) in sequence. Either sub-target may be invoked individually. The Rust
+audit runs once at the repository root because the project has one lockfile.
+This excludes unrelated manifests in nested checkouts and tool caches. Revisit
+the target if a second independent Rust project is added.
 
 `rust-audit` requires `cargo-audit` to be installed. Install it with:
 
