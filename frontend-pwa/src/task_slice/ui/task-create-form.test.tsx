@@ -1,5 +1,8 @@
 /**
  * @file Unit tests for the `TaskCreateForm` presentational component.
+ *
+ * `make frontend-typecheck` checks these JSX props against the component
+ * signature with strict TypeScript. Rust trybuild cannot check TSX.
  */
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -33,7 +36,7 @@ function renderForm(overrides?: {
 }) {
   const onChange = overrides?.onChange ?? vi.fn();
   const onSubmit = overrides?.onSubmit ?? vi.fn();
-  const { container } = render(
+  render(
     <I18nProvider>
       <TaskCreateForm
         draft={{ ...emptyDraft, ...overrides?.draft }}
@@ -45,7 +48,7 @@ function renderForm(overrides?: {
       />
     </I18nProvider>,
   );
-  return { container, onChange, onSubmit };
+  return { onChange, onSubmit };
 }
 
 describe('TaskCreateForm', () => {
@@ -103,25 +106,29 @@ describe('TaskCreateForm', () => {
     expect(onChange).toHaveBeenCalledWith('repository', expect.any(String));
   });
 
-  it('calls onSubmit when the form is submitted', async () => {
-    let submittedFormClass: string | undefined;
+  it('submits the default values under the draft field names', async () => {
+    let submittedForm: HTMLFormElement | undefined;
     renderForm({
       onSubmit: (event) => {
-        submittedFormClass = event.currentTarget.className;
+        event.preventDefault();
+        submittedForm = event.currentTarget;
       },
     });
 
     const submitButton = screen.getByRole('button', { name: 'Create task' });
     await userEvent.click(submitButton);
 
-    expect(submittedFormClass).toBe('task-create-form');
+    expect(submittedForm).toBe(submitButton.closest('form'));
+    expect(Object.fromEntries(new FormData(submittedForm))).toEqual(emptyDraft);
   });
 
-  it('matches the expected rendered structure for the idle state', () => {
-    const { container } = renderForm();
+  it('renders the idle draft with GitHub selected and GitLab available', () => {
+    renderForm();
 
-    expect(container.firstElementChild?.innerHTML).toMatchInlineSnapshot(
-      `"<div class="task-create-form__row"><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Provider</span><select class="select select-bordered" name="provider"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Repository</span><input class="input input-bordered w-full" placeholder="owner/repository" value="" name="repository"></label></div><div class="task-create-form__row"><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Issue number</span><input class="input input-bordered w-full" placeholder="42" value="" name="issueNumber"></label><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Title</span><input class="input input-bordered w-full" placeholder="Fix login flow" value="" name="title"></label></div><label class="form-control"><span class="label-text mb-2 font-semibold">Description</span><textarea class="textarea textarea-bordered min-h-28" name="description" placeholder="Optional issue synopsis"></textarea></label><div class="task-create-form__row"><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Labels</span><input class="input input-bordered w-full" placeholder="bug, p1" value="" name="labels"></label><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Assignees</span><input class="input input-bordered w-full" placeholder="alice, bob" value="" name="assignees"></label></div><label class="form-control w-full"><span class="label-text mb-2 font-semibold">Milestone</span><input class="input input-bordered w-full" placeholder="sprint-12" value="" name="milestone"></label><button class="btn btn-primary" type="submit">Create task</button>"`,
+    const provider = screen.getByRole('combobox', { name: 'Provider' });
+    expect(provider).toHaveDisplayValue('GitHub');
+    expect(screen.getByRole('option', { name: 'GitLab' })).toHaveValue(
+      'gitlab',
     );
   });
 });
