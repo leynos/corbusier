@@ -91,6 +91,25 @@ The chart values are designed around two environments:
 - Local preview via `charts/corbusier/values.local.yaml`
 - GitOps-managed overlays in Nile Valley
 
+Every installation must override `image.repository`. The chart default,
+`ghcr.io/acme/corbusier`, is a placeholder. The local overlay already selects
+`corbusier:local`, which the preview script imports into the cluster. For a
+registry deployment, set `image.repository` to a repository the cluster can
+pull from and `image.tag` to a published tag. The chart appends the tag and uses
+`.Chart.AppVersion` when the tag is empty.
+
+To check the rendered image before installation, run this example from the
+repository root with the intended repository and tag substituted.
+
+```sh
+helm template preview charts/corbusier -f charts/corbusier/values.local.yaml \
+  --set-string image.repository=registry.example.org/team/corbusier \
+  --set-string image.tag=preview-42
+```
+
+The example renders `registry.example.org/team/corbusier:preview-42` in the
+Deployment. Rendering alone does not check registry access.
+
 Key values:
 
 - `image.repository`, `image.tag`, `image.pullPolicy`
@@ -202,7 +221,8 @@ The same image and chart are intended for Nile Valley:
 
 - CI can publish immutable image tags.
 - FluxCD `HelmRelease` resources can point at the same chart and override
-  image tag, ingress hostnames, resources, and `externalSecret` settings.
+  image repository and tag, ingress hostnames, resources, and `externalSecret`
+  settings.
 - Kustomize overlays can supply preview or production-specific values without
   changing the chart templates.
 
