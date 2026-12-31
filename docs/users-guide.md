@@ -570,6 +570,18 @@ provide hardened PostgreSQL tenant isolation for conversation and message
 storage. Do not treat it as a complete multi-tenant security boundary until
 roadmap items `2.5.2` and `2.5.3` land.
 
+## Helm application port
+
+Set `container.port` to change the application listener. For example,
+`--set container.port=9090,service.port=80` exposes port 80 on the Service and
+forwards to port 9090 in the pod. Both ports default to 8080.
+
+When migrating existing overrides, move `CORBUSIER_PORT` out of `config` or
+`secretEnvFromKeys` and set `container.port` instead. Use `http` for
+`service.targetPort` and HTTP or TCP probe ports, or use the same integer as
+`container.port`. Replace custom target names with `http`. The external Service
+port name remains configurable through `service.portName`.
+
 ## Frontend PWA preview
 
 Corbusier now ships a repository-owned `frontend-pwa/` workspace for the first

@@ -80,6 +80,8 @@ securityContext:
       - ALL
 
 container:
+  # The application, Service target and network probes share this listener.
+  port: 8080
   livenessProbe:
     httpGet:
       path: /health/live
