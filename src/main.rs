@@ -36,6 +36,24 @@ use tracing::info;
 /// Default HTTP listen port.
 const DEFAULT_PORT: u16 = 8080;
 
+/// Resolve the optional HTTP port before constructing any adapters.
+///
+/// An absent setting selects 8080. For example, `Ok("0".into())` preserves
+/// the operating system's ephemeral port selection.
+fn listen_port(value: Result<String, std::env::VarError>) -> std::io::Result<u16> {
+    let invalid = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "CORBUSIER_PORT must be an integer from 0 to 65535",
+        )
+    };
+    match value {
+        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_PORT),
+        Err(std::env::VarError::NotUnicode(_)) => Err(invalid()),
+        Ok(text) => text.parse().map_err(|_| invalid()),
+    }
+}
+
 /// Application entry point.
 ///
 /// Starts an Actix Web server on the port specified by the
@@ -49,10 +67,7 @@ async fn main() -> std::io::Result<()> {
         )
         .init();
 
-    let port = std::env::var("CORBUSIER_PORT")
-        .ok()
-        .and_then(|v| v.parse::<u16>().ok())
-        .unwrap_or(DEFAULT_PORT);
+    let port = listen_port(std::env::var("CORBUSIER_PORT"))?;
 
     let health: Arc<dyn HealthCheck> = Arc::new(SimpleHealthCheck);
     let api_state = web::Data::new(build_api_state()?);
@@ -161,4 +176,30 @@ fn build_pg_pool(database_url: &str) -> std::io::Result<PgPool> {
         .map_err(|error| {
             std::io::Error::other(format!("failed to create PostgreSQL pool: {error}"))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Distinguish an absent port from malformed configuration.
+
+    use super::listen_port;
+    use rstest::rstest;
+    use std::env::VarError;
+    use std::io::ErrorKind;
+
+    #[rstest]
+    #[case(Err(VarError::NotPresent), Ok(8080))]
+    #[case(Ok("9000".into()), Ok(9000))]
+    #[case(Ok(" ".into()), Err(ErrorKind::InvalidInput))]
+    #[case(Err(VarError::NotUnicode("invalid".into())), Err(ErrorKind::InvalidInput))]
+    fn resolves_listen_port(
+        #[case] setting: Result<String, VarError>,
+        #[case] expected: Result<u16, ErrorKind>,
+    ) {
+        assert_eq!(
+            listen_port(setting).map_err(|error| error.kind()),
+            expected,
+            "only a missing port may select the default"
+        );
+    }
 }
