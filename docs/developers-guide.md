@@ -8,6 +8,8 @@ following references.
   responsibilities.
 - The [documentation index](contents.md) points to design documents and
   architectural decisions.
+- The [task preview guide](../frontend-pwa/README.md) explains how to switch
+  from fixtures to the live development backend and run browser tests.
 - The [roadmap](roadmap.md) identifies planned work and dependencies.
 - The [documentation style guide](documentation-style-guide.md) covers
   Markdown conventions.

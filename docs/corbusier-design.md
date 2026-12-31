@@ -12183,13 +12183,15 @@ variable.
 
 Table 7.1.3.1: Frontend task gateway modes for VITE_TASK_GATEWAY_MODE
 
-| Allowed value | Default | Behaviour                                                                                                                          |
-| ------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `fixture`     | **Yes** | Shipped path: fixture-backed task gateway mirroring HTTP contract semantics without network I/O.                                   |
-| `http`        | No      | Real HTTP adapter against the backend task endpoints (conventional API client behind the slice port).                              |
-| `vite-proxy`  | No      | Development-only: same-origin Vite dev proxy injects bearer authentication server-side before upstreaming to the backend task API. |
+| Allowed value | Default | Behaviour                                                                                             |
+| ------------- | ------- | ----------------------------------------------------------------------------------------------------- |
+| `fixture`     | **Yes** | Shipped path: fixture-backed task gateway mirroring HTTP contract semantics without network I/O.      |
+| `http`        | No      | Real HTTP adapter against the backend task endpoints (conventional API client behind the slice port). |
 
-If unset, the build behaves as **`fixture`** (fixture adapter is the default).
+Only `http` selects the HTTP adapter. Other values and an unset variable select
+fixtures. The [Vite development proxy](../frontend-pwa/README.md) operates
+independently of gateway selection. With a target configured it forwards
+same-origin `/api` requests and can inject a bearer token upstream.
 
 The stabilized task contract now consists of:
 

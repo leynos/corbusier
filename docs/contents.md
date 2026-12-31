@@ -16,6 +16,8 @@ the first stop when choosing which document to read or update.
   runtime expectations.
 - [Developers' guide](developers-guide.md) explains maintainer workflows,
   quality gates, local services, and implementation conventions.
+- [Task preview guide](../frontend-pwa/README.md) covers frontend setup,
+  gateway selection, and browser tests.
 - [Roadmap](roadmap.md) tracks planned delivery work, dependencies, and
   acceptance criteria.
 
