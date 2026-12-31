@@ -10,6 +10,19 @@ import { fixtureNotFoundTaskId } from '../task_slice/adapters/fixture/fixture-ta
 import { renderApp } from '../test/test-utils';
 
 describe('task routes', () => {
+  it('opens the default fixture task from the shell', async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    await user.click(screen.getByRole('link', { name: 'Seed detail' }));
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Stabilise fixture-backed task slice',
+      }),
+    ).toBeVisible();
+  });
+
   it('creates a task and lands on detail', async () => {
     const user = userEvent.setup();
     await renderApp();

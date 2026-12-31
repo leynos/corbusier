@@ -4,6 +4,7 @@
  * The suite renders fixture-backed routes with `renderApp` and asserts zero
  * automated axe violations via the shared `axe` helper.
  */
+import { fixtureSeedTaskId } from '../../src/task_slice/fixture-ids';
 import { renderApp } from '../../src/test/test-utils';
 import { axe } from '../utils/axe';
 
@@ -16,7 +17,7 @@ describe('task route accessibility', () => {
 
   it('renders the task detail route without axe violations', async () => {
     const { container } = await renderApp({
-      initialPath: '/tasks/9f6adf0b-4908-47f5-a1fd-27d65f7d84bf',
+      initialPath: `/tasks/${fixtureSeedTaskId}`,
     });
 
     expect(await axe(container)).toHaveNoViolations();
