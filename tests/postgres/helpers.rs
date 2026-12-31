@@ -68,7 +68,7 @@ struct MigrationError {
 fn apply_migrations(url: &str) -> pgtestkit::BootstrapResult<()> {
     let mut conn = PgConnection::establish(url)
         .map_err(|err| pgtestkit::BootstrapError::from(eyre::Report::new(err)))?;
-    for (label, sql) in MIGRATIONS {
+    for (label, sql, _) in MIGRATIONS {
         conn.batch_execute(sql).map_err(|source| {
             pgtestkit::BootstrapError::from(eyre::Report::new(MigrationError { label, source }))
         })?;

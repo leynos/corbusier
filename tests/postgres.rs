@@ -8,6 +8,7 @@
 //! - `backend_registry_tests`: Agent backend registration and discovery
 //! - `crud_tests`: Basic CRUD operations
 //! - `mcp_server_lifecycle_tests`: MCP server lifecycle persistence
+//! - `migration_rollback_tests`: Registry parity and schema recovery at every migration
 //! - `sequence_tests`: Sequence number management
 //! - `serialization_tests`: Role parsing, JSONB round-trips, metadata handling
 //! - `slash_command_tests`: Slash command metadata round-trips
@@ -43,6 +44,7 @@ mod postgres {
     mod http_api_surface_tests;
     mod http_api_task_contract_tests;
     mod mcp_server_lifecycle_tests;
+    mod migration_rollback_tests;
     mod sequence_tests;
     mod serialization_tests;
     mod slash_command_tests;

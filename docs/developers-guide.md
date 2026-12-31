@@ -492,7 +492,16 @@ upstream limitation
 (<https://github.com/leynos/pg-embed-setup-unpriv/issues/517>); each test
 process currently bootstraps its own cluster and creates its own template.
 
-Per-test isolation uses the library template helpers: `ensure_template` calls
+The synchronous migration rollback test uses a fresh database from
+`ClusterHandle::temporary_database`, leaving the migrated template untouched.
+Register each migration directory with both SQL scripts in
+`tests/postgres/migrations.rs`. The test records the public schema after each
+forward step and compares it after each rollback and reapplication. It starts
+with `pgcrypto` installed because rollback preserves this shared extension.
+The check covers schema recovery on an empty database. A downgrade of populated
+tables still requires checking for incompatible data.
+
+Repository tests use the library template helpers: `ensure_template` calls
 `ClusterHandle::ensure_template_exists` with the repository migrations, and
 each test clones a temporary database with
 `ClusterHandle::temporary_database_from_template`. The blocking
