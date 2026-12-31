@@ -35,7 +35,7 @@ jobs:
         with:
           bun-version: 1.3.14
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           install-mold: 'true'
       - name: Install frontend dependencies and browser
@@ -52,7 +52,7 @@ jobs:
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           version: "0.6.1"
 
@@ -95,13 +95,13 @@ jobs:
       - name: Frontend e2e
         run: make frontend-e2e
       - name: Install Whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        uses: leynos/shared-actions/.github/actions/install-whitaker@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           # Keeps rustc-codegen-cranelift available for the lint suite's
           # toolchain, should a Cranelift opt-in return.
           cranelift: 'true'
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@124e252701c3fe8be910f79924f465a2e4cf401b
       - name: Install uv for the docstring-coverage gate
         # `make lint` runs interrogate through `uv tool run`.
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -150,7 +150,7 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
           GITHUB_TOKEN: ${{ github.token }}
-        uses: leynos/shared-actions/.github/actions/generate-coverage@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        uses: leynos/shared-actions/.github/actions/generate-coverage@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           output-path: lcov.info
           format: lcov
