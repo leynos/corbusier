@@ -564,6 +564,11 @@ audit runs once at the repository root because the project has one lockfile.
 This excludes unrelated manifests in nested checkouts and tool caches. Revisit
 the target if a second independent Rust project is added.
 
+Run `make audit-commands-test` to check the recipes without a live audit. The
+command suite uses `cmd-mox` 0.2.0 for the Cargo invocation and a local Bun
+stand-in to record its working directory. These test tools stay outside the
+audit itself.
+
 `rust-audit` requires `cargo-audit` to be installed. Install it with:
 
 ```sh

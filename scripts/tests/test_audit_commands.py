@@ -5,8 +5,8 @@ cases cross the process boundary instead: the validator runs as a script
 against temporary configurations, and `make audit` runs the real recipe with a
 stand-in `make` whose halves pass or fail on request, so the Makefile wiring,
 the runner's exit status and its summary order are all asserted together.
-The stand-in is passed as `MAKE` on the command line of a child `make`, so no
-test changes this process's environment and no real audit runs.
+The tool-level cases keep recursive Make and substitute Bun and Cargo to
+exercise both recipes without running a live audit.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from cmd_mox import CmdMox
 
 REPO_ROOT: typ.Final[Path] = Path(__file__).resolve().parents[2]
 
@@ -145,11 +146,11 @@ def _stand_in_make(tmp_path: Path, failing: frozenset[str]) -> Path:
     return script
 
 
-def _run_make_audit(fake: Path) -> subprocess.CompletedProcess[str]:
-    """Run the real `audit` recipe with the stand-in passed as `MAKE`."""
+def _run_make_audit(*overrides: str) -> subprocess.CompletedProcess[str]:
+    """Pass test doubles to the real audit recipe and its recursive make calls."""
     environ = {key: value for key, value in os.environ.items() if key not in {"MAKEFLAGS", "MAKELEVEL", "MFLAGS"}}
     return subprocess.run(  # noqa: S603 - fixed command
-        ["make", "--no-print-directory", "-C", str(REPO_ROOT), f"MAKE={fake}", "audit"],  # noqa: S607 - `make` from PATH is the gate under test
+        ["make", "--no-print-directory", "-C", str(REPO_ROOT), *overrides, "audit"],  # noqa: S607 - `make` from PATH is the gate under test
         capture_output=True,
         text=True,
         check=False,
@@ -178,7 +179,7 @@ def test_make_audit_runs_both_halves_and_reports_both(
     `make` itself exits 2 when a recipe fails, so a failing half surfaces as
     2 from the outer `make` and 1 from the runner inside it.
     """
-    result = _run_make_audit(_stand_in_make(tmp_path, failing))
+    result = _run_make_audit(f"MAKE={_stand_in_make(tmp_path, failing)}")
 
     assert result.returncode == status, result.stdout + result.stderr
     assert (tmp_path / "targets.log").read_text(encoding="utf-8").split() == ["audit-node", "rust-audit"]
@@ -196,7 +197,7 @@ def _recorder(tmp_path: Path, name: str, status: int = 0, *, record: str = "name
     script = tmp_path / name
     script.write_text(
         f"#!{sys.executable}\n"
-        "import os\n"
+        "import os, sys\n"
         f"with open({str(log)!r}, 'a', encoding='utf-8') as handle:\n"
         f"    handle.write({line} + '\\n')\n"
         f"raise SystemExit({status})\n",
@@ -283,3 +284,28 @@ def test_rust_audit_runs_once_at_the_workspace_root(
     assert result.returncode == 0, result.stdout + result.stderr
     audited = (tmp_path / "cargo.log").read_text(encoding="utf-8").split()
     assert audited == [str(workspace)], f"only the workspace manifest may be audited, saw {audited}"
+
+
+@pytest.mark.parametrize(
+    ("bun_status", "cargo_status"),
+    [(0, 0), (1, 0), (0, 1), (1, 1)],
+)
+@pytest.mark.cmd_mox(auto_lifecycle=False)
+def test_audit_propagates_tool_failures(
+    tmp_path: Path, cmd_mox: CmdMox, bun_status: int, cargo_status: int
+) -> None:
+    """Check tool arguments, the frontend directory and aggregate exit status."""
+    cmd_mox.mock("test-cargo").with_args("audit").returns(exit_code=cargo_status)
+    cmd_mox.replay()
+    # The shim reports arguments but has no working-directory field.
+    bun = _recorder(tmp_path, "bun", bun_status, record="repr((os.getcwd(), sys.argv[1:]))")
+    result = _run_make_audit(
+        f"BUN={bun}",
+        "CARGO=test-cargo",
+        f"AUDIT_PYTEST={_recorder(tmp_path, 'pytest')}",
+        f"AUDIT_EXCEPTIONS={_recorder(tmp_path, 'validator')}",
+    )
+    cmd_mox.verify()
+    assert result.returncode == (2 if bun_status or cargo_status else 0), result.stdout + result.stderr
+    expected = (str(REPO_ROOT / "frontend-pwa"), ["run", "audit"])
+    assert (tmp_path / "bun.log").read_text(encoding="utf-8").splitlines() == [repr(expected)]
