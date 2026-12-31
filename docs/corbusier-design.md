@@ -461,10 +461,9 @@ Corbusier implements this through:
   Parameter entries are emitted in sorted key order from `BTreeMap`, values
   use JSON stringification (`serde_json::Value::to_string()`), and the
   canonical payload is encoded as UTF-8 bytes before hashing.
-- Hash algorithm decision: use SHA-256, take the first 8 digest bytes
-  (big-endian) as a `u64`, and format as `sc-<index>-<16-hex>`. The hex suffix
-  is rendered by the shared `src/hex.rs` encoder, which supersedes the local
-  nibble-mapping helper this service previously carried.
+- Hash the canonical payload with SHA-256 and encode the first eight digest
+  bytes in order with `hex::encode`. The resulting `sc-<index>-<16-hex>`
+  identifier preserves leading zeroes and lowercase digits.
 - Compatibility note: existing audit records remain immutable. Readers should
   treat historical call IDs as opaque and accept both legacy and
   SHA-256-derived ID forms without migration.
@@ -1051,12 +1050,10 @@ Table 2.1.5.1: Tenancy and identity feature catalogue.
 - Tool routing order is deterministic: tool calls are processed in emitted
   sequence order, and each call ID is generated from a delimiter-safe canonical
   payload encoded as UTF-8 bytes before hashing:
-  `sha256({"index":<usize>,"tool_name":"<name>","parameters":<canonical-json>})`.
-- Digest bytes are rendered by the shared `src/hex.rs` encoder rather than by
-  `sha2`'s `LowerHex` implementation, which `sha2` 0.11 removed. The rendered
-  identifiers are byte-identical to those produced before the 0.11 adoption, so
-  persisted call IDs remain stable; a unit test pins the identifier for a fixed
-  tool call to a digest computed outside the crate.
+  `sha256({"index":<usize>,"parameters":<canonical-json>,"tool_name":"<name>"})`.
+- Encode all 32 digest bytes with `hex::encode`. Turn IDs retain the
+  `call-` prefix and 64 lowercase digits. Fixed identifiers in the domain and
+  routing tests protect compatibility with persisted calls.
 - Tool routing failures are surfaced as typed
   `AgentTurnOrchestrationError::ToolRouting` values and stop turn completion
   before turn-count persistence is incremented.

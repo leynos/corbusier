@@ -2,11 +2,10 @@
 
 use minijinja::{Environment, Error as MiniJinjaError, ErrorKind as MiniJinjaErrorKind};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, digest::consts::U8};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::hex::to_lower_hex_prefix;
 use crate::message::domain::{
     PlannedToolCall, SlashCommandError, SlashCommandExecution, SlashCommandExpansion,
     SlashCommandInvocation, ToolCallAudit, ToolCallStatus,
@@ -191,15 +190,12 @@ fn build_expansion(scope: CommandScope<'_>, expanded_content: String) -> SlashCo
 fn build_deterministic_call_id(input: &DeterministicCallIdInput<'_>) -> String {
     let canonical = canonical_call_id_payload(input);
     let digest = Sha256::digest(canonical.as_bytes());
-    let hash_suffix = to_lower_hex_prefix(&digest, CALL_ID_DIGEST_BYTES);
+    // Persisted IDs use eight bytes, or sixteen digits. The digest type
+    // checks the prefix width at compile time.
+    let (prefix, _) = digest.split_ref::<U8>();
+    let hash_suffix = hex::encode(prefix);
     format!("sc-{}-{hash_suffix}", input.index)
 }
-
-/// Number of leading digest bytes rendered into a slash-command call ID.
-///
-/// Sixty-four bits of digest keeps identifiers short while leaving collisions
-/// implausible for the number of tool calls a single command can plan.
-const CALL_ID_DIGEST_BYTES: usize = 8;
 
 /// Serialises ID inputs in a stable field order before hashing.
 ///

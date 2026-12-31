@@ -115,20 +115,12 @@ value and is not a cross-module abstraction.
 
 #### Hexadecimal digest rendering
 
-`src/hex.rs` owns the crate's only hexadecimal encoder. `to_lower_hex` renders
-every byte as two lowercase digits, and `to_lower_hex_prefix` renders at most a
-requested number of leading bytes for callers that want a truncated digest
-suffix. Both are `pub(crate)`: identifier rendering is an implementation
-detail, not part of the public contract.
-
-Call these instead of `format!("{:x}", digest)` or a hand-rolled nibble loop.
-`sha2` 0.11 returns `hybrid_array::Array<u8, _>` from `finalize` and `digest`,
-and that type does not implement `core::fmt::LowerHex`, so `{:x}` does not
-compile; `&digest` coerces to `&[u8]` through `Deref`, so the encoder accepts a
-finalized digest directly. The encoder holds no digest knowledge — callers
-hash, then encode. Prefer `to_lower_hex_prefix` over indexing or slicing a
-digest, because `clippy::indexing_slicing` and `clippy::string_slice` are
-denied.
+Use `hex::encode` directly for lowercase digest rendering. The `hex` 0.4
+dependency already appears in the Actix dependency graph. Each byte produces
+two digits, including leading zeroes. Turn IDs use the full SHA-256 digest.
+Slash-command IDs use `digest.split_ref::<U8>()` to select the first eight
+bytes at compile time before encoding. Keep these widths stable so persisted
+audit records remain addressable.
 
 ### Dependency management
 
