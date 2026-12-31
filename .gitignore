@@ -4,6 +4,7 @@ target/
 .coverage
 .pytest_cache/
 __pycache__/
+frontend-pwa/dist/
 frontend-pwa/node_modules/
 frontend-pwa/playwright-report/
 frontend-pwa/test-results/
