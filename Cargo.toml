@@ -73,7 +73,7 @@ actix-http = "3.12.1"
 camino = "1.2.2"
 cap-std = { version = "4.0.0", features = ["fs_utf8"] }
 corbusier = { path = ".", features = ["test-support"] }
-rstest = "0.27.0"
+rstest = "0.28.0"
 rstest-bdd = "0.5.0"
 toml = "1.1.8"
 rstest-bdd-macros = { version = "0.5.0", features = ["strict-compile-time-validation"] }
