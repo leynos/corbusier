@@ -5,11 +5,17 @@
  * seeded missing-task fixture exported by the fixture gateway module.
  */
 import { expect, test } from '@playwright/test';
-
 import { fixtureNotFoundTaskId } from '../../src/task_slice/adapters/fixture/fixture-task-gateway';
+import { expectAccessiblePage } from '../utils/browser-axe';
 
 test('creates a fixture-backed task and lands on detail', async ({ page }) => {
   await page.goto('/tasks/new');
+
+  await expect(page).toHaveURL(/\/tasks\/new$/);
+  await expect(
+    page.getByRole('heading', { name: 'Create task from issue metadata' }),
+  ).toBeVisible();
+  await expectAccessiblePage(page);
 
   await page.getByLabel('Repository').fill('acme/widgets');
   await page.getByLabel('Issue number').fill('84');
@@ -46,4 +52,5 @@ test('shows a task not found detail state', async ({ page }) => {
   await expect(
     page.getByRole('link', { name: 'Return to task creation' }),
   ).toBeVisible();
+  await expectAccessiblePage(page);
 });
