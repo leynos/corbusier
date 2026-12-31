@@ -4,7 +4,7 @@
  * This module installs jest-dom and axe matchers plus the DOM shims required
  * by accessibility-focused component tests.
  */
-import '@testing-library/jest-dom/vitest';
+import '../src/test/setup-dom';
 import { configure } from '@testing-library/dom';
 import { cleanup } from '@testing-library/react';
 import type { AxeResults } from 'axe-core';
@@ -38,7 +38,6 @@ declare global {
 }
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-globalThis.scrollTo = () => {};
 
 const matchMediaDescriptor = Object.getOwnPropertyDescriptor(
   globalThis,

@@ -278,6 +278,10 @@ bundled types. It exports `AxeRunner`, `configureAxe`, `axe`, and
 `toHaveNoViolations`; the test-scoped validation keeps those declarations
 checked alongside the accessibility test setup.
 
+The standard and accessibility Vitest entry points both import
+`frontend-pwa/src/test/setup-dom.ts`. Keep shared JSDOM shims and `jest-dom`
+matchers there. Only the accessibility suite loads axe.
+
 `frontend-pwa/tests/setup-vitest-a11y.ts` registers `toHaveNoViolations` on both
 `@vitest/expect`'s `Assertion<T>` and `vitest`'s `Assertion<T>` interfaces.
 Tests that call `axe(container)` and then
