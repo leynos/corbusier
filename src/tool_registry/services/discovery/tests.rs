@@ -1,5 +1,8 @@
 //! Unit tests for tool discovery and routing service.
 
+#[path = "observation_tests.rs"]
+mod observation_tests;
+
 #[path = "test_helpers.rs"]
 mod test_helpers;
 

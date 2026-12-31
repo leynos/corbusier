@@ -146,7 +146,13 @@ where
     ) {
         let audit =
             ToolCallAuditRecord::for_rejection(call.request, call.server_id, err, self.clock.utc());
-        let _audit_result = self.catalog.record_audit(ctx, &audit).await;
+        if self.catalog.record_audit(ctx, &audit).await.is_err() {
+            tracing::warn!(
+                event = "tool_registry.audit_write_failed",
+                phase = "rejected",
+                "Tool call audit record could not be persisted"
+            );
+        }
     }
 
     /// Best-effort stderr capture and audit recording for a completed
@@ -168,11 +174,18 @@ where
         if let Some(path) = &stderr_log_path {
             audit = audit.with_stderr_log_path(path);
         }
-        let _audit_result = self.catalog.record_audit(ctx, &audit).await;
+        if self.catalog.record_audit(ctx, &audit).await.is_err() {
+            tracing::warn!(
+                event = "tool_registry.audit_write_failed",
+                phase = "completed",
+                "Tool call audit record could not be persisted"
+            );
+        }
     }
 
     /// Stores startup stderr captured from [`McpServerHost::start`].
-    /// Also triggers a retention sweep for the server.
+    /// A failed retention sweep emits a warning and leaves the stored
+    /// metadata available to the caller.
     ///
     /// # Errors
     /// Returns [`super::ToolDiscoveryRoutingServiceError`] when the
@@ -196,7 +209,12 @@ where
             retention: &self.retention_policy,
         };
         self.log_store.store_log(ctx, &request).await?;
-        let _sweep_count = self.sweep_expired_logs(ctx, server_id).await;
+        if self.sweep_expired_logs(ctx, server_id).await.is_err() {
+            tracing::warn!(
+                event = "tool_registry.retention_sweep_failed",
+                "Startup stderr stored but log retention sweep failed"
+            );
+        }
         Ok(metadata)
     }
 

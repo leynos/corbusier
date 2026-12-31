@@ -1401,12 +1401,15 @@ _Recorded 2026-03-05 during roadmap 2.1.2 implementation._
   `(tenant_id, tool_name)` rejects the duplicate, and `sync_server_tools`
   surfaces that conflict as a domain error instead of replacing the first
   server's entry.
-- **Audit trail**: every tool call (success or failure) produces a
-  `ToolCallAuditRecord` persisted to the `tool_call_audit_log` table, including
-  duration, outcome, and optional stderr log path. String-valued fields
-  persisted to `tool_call_audit_log`, including parameter strings, outcome
-  content, and `outcome_error` text, are redacted with `[REDACTED]` before
-  persistence to minimize sensitive data exposure in the audit trail.
+- **Audit trail**: after resolving a catalogue entry, the routing service
+  attempts to persist a `ToolCallAuditRecord` to `tool_call_audit_log`,
+  including duration, outcome, and optional stderr log path. String-valued
+  fields persisted to `tool_call_audit_log`, including parameter strings,
+  outcome content, and `outcome_error` text, are redacted with `[REDACTED]`
+  before persistence to minimize sensitive data exposure in the audit trail. A
+  failed write emits a `tool_registry.audit_write_failed` warning with phase
+  `rejected` or `completed`. The caller retains the original result or error so
+  an audit failure cannot prompt a repeat of an executed tool call.
 - **Stderr log capture** via a `ToolLogStore` port backed by the Rust
   `object_store` crate. Startup stderr and per-tool-call stderr are stored as
   opaque blobs with structured path keys
@@ -1423,7 +1426,11 @@ _Recorded 2026-03-05 during roadmap 2.1.2 implementation._
   - 10 MiB per-log cap (truncated with a marker).
   - 100 logs per server maximum; oldest logs are deleted first.
   - Retention sweeps run during `store_startup_stderr` and can be triggered
-    explicitly via `sweep_expired_logs`.
+    explicitly via `sweep_expired_logs`. An explicit sweep returns its error.
+    If the automatic sweep fails after a successful write, the service returns
+    the stored metadata and emits `tool_registry.retention_sweep_failed`.
+    A failed write still returns an error and skips the sweep. Both audit and
+    retention warnings omit adapter error text, identifiers and payloads.
 - **Tenant scoping**: `mcp_servers` and all tool-registry child tables carry a
   `tenant_id` column. Child foreign keys reference `(server_id, tenant_id)`,
   enforcing cross-tenant isolation at the database boundary in addition to

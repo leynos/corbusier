@@ -14,6 +14,7 @@ pub type ToolCatalogResult<T> = Result<T, ToolCatalogError>;
 ///
 /// Implementations manage the durable storage of discovered tool entries
 /// and tool call audit records.
+#[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait ToolCatalogRepository: Send + Sync {
     /// Persists or updates a batch of catalog entries for a server.
