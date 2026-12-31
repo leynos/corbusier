@@ -55,6 +55,13 @@ spelling policy, `yamllint --strict` over every Git-tracked YAML file, and
 `actionlint`, with warnings denied, and `make test` runs the workspace test
 suite through nextest.
 
+The Rust stages of `make lint` run in order. `make lint-rustdoc` documents all
+features without dependencies. `make lint-clippy` and `make lint-whitaker`
+cover all targets and features. All three deny warnings by default and use the
+standard development compiler flags. CI runs the same aggregate after the
+commit-pinned shared action installs Whitaker. The action pins the installer
+and requires the rolling lint suite. A separate suite pin fails installation.
+
 Cognitive complexity is not gated by Clippy. Clippy's `cognitive_complexity`
 scores code after macro expansion, so it counts branching a macro generated,
 and neither `Cargo.toml` nor `clippy.toml` enables it. Whitaker's experimental

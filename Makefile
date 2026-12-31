@@ -22,7 +22,7 @@ MDTABLEFIX_RULES = --wrap --renumber --breaks --ellipsis --fences
 BUN ?= bun
 BUILD_JOBS ?=
 RUST_FLAGS ?= -D warnings
-RUSTDOC_FLAGS ?=
+RUSTDOC_FLAGS ?= -D warnings
 CARGO_FLAGS ?= --all-targets --all-features
 CLIPPY_FLAGS ?= $(CARGO_FLAGS) -- $(RUST_FLAGS)
 TEST_FLAGS ?= $(CARGO_FLAGS)
@@ -264,11 +264,19 @@ interrogate: ## Enforce complete Python docstring coverage
 	    exit 1; \
 	  fi
 
-lint: interrogate test-workflow-contracts audit-commands-test yamllint actionlint ## Run Clippy and the Whitaker Dylint suite with warnings denied
-	RUSTDOCFLAGS="$(RUSTDOC_FLAGS)" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)" $(CARGO) doc --no-deps
-	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)" $(CARGO) clippy $(CLIPPY_FLAGS)
-	PATH="$(dir $(CARGO)):$(dir $(WHITAKER)):$$PATH" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(WHITAKER) --all -- $(CARGO_FLAGS)
+.PHONY: lint-rustdoc lint-clippy lint-whitaker
+.NOTPARALLEL: lint
+lint: interrogate test-workflow-contracts audit-commands-test yamllint actionlint lint-rustdoc lint-clippy lint-whitaker ## Check workflows, Rust and spelling
 	+$(MAKE) spelling
+
+lint-rustdoc: ## Build all feature documentation with warnings denied
+	RUSTDOCFLAGS="$(RUSTDOC_FLAGS)" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)" $(CARGO) doc --all-features --no-deps
+
+lint-clippy: ## Lint every target and feature with Clippy
+	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)" $(CARGO) clippy $(CLIPPY_FLAGS)
+
+lint-whitaker: ## Lint every target and feature with Whitaker
+	PATH="$(dir $(CARGO)):$(dir $(WHITAKER)):$$PATH" RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(RUST_FLAGS) $(STANDARD_RUSTFLAGS)" $(WHITAKER) --all -- $(CARGO_FLAGS)
 
 # yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
 # resolves that path against the working directory, so it runs from the root.

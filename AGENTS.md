@@ -224,16 +224,15 @@ project:
     `make yamllint`, and `make actionlint`, then executes:
 
     ```sh
-    cargo doc --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
     cargo clippy --all-targets --all-features -- -D warnings
-    whitaker --all -- --all-targets --all-features
+    RUSTFLAGS="-D warnings" whitaker --all -- --all-targets --all-features
     ```
 
-    building documentation, linting every target with all features enabled,
-    and running the Whitaker Dylint suite. Clippy warnings and Whitaker
-    findings fail the command. Rustdoc warnings fail it only when
-    `RUSTDOC_FLAGS` sets them, and that variable is empty by default. The
-    spelling gate runs last; see [Spelling](#spelling).
+    The targets `lint-rustdoc`, `lint-clippy`, and `lint-whitaker` run these
+    commands in order with the standard compiler flags. All three deny
+    warnings by default. The spelling gate runs last. See
+    [Spelling](#spelling).
 
     `make interrogate` needs `uv` and fails on any Python definition under
     `scripts` and `tests` that lacks a docstring. It also fails on any `MISSED`
