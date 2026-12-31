@@ -3273,6 +3273,17 @@ flowchart TD
 
 ##### 4.2.1.2 Task Lifecycle Management
 
+The three commands that change an existing task validate their inputs before
+lookup. Only branch association, pull request association and state transition
+use the private `TaskLifecycleService::load_mutate_persist` helper. It loads
+the task in the caller's context, applies one domain operation and updates
+the repository only on success. A failed update propagates to the caller.
+This ordering does not guarantee isolation between concurrent writers.
+
+The diagrams in sections 4.2.1.2 and 5.2.6 illustrate workflows. Continuing
+work does not issue a self-transition. The full command graph follows
+`TaskState::can_transition_to`.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Draft: Create Task
@@ -4928,10 +4939,12 @@ lifecycle.
 stateDiagram-v2
     [*] --> Draft: Create from Issue/Milestone
     Draft --> InProgress: Start Development
+    Draft --> InReview: Associate Pull Request
     Draft --> Abandoned: Cancel Task
 
     InProgress --> InReview: Create Pull Request
     InProgress --> Abandoned: Cancel Development
+    InProgress --> Done: Complete Task
     InProgress --> Paused: Pause Work
 
     Paused --> InProgress: Resume Work

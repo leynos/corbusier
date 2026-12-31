@@ -217,6 +217,19 @@ where
             .ok_or_else(|| TaskRepositoryError::NotFound(task_id).into())
     }
 
+    /// Persist the task only when its domain operation succeeds.
+    async fn load_mutate_persist(
+        &self,
+        ctx: &RequestContext,
+        task_id: TaskId,
+        mutate: impl FnOnce(&mut Task) -> Result<(), TaskDomainError>,
+    ) -> TaskLifecycleResult<Task> {
+        let mut task = self.find_task_by_id_or_error(ctx, task_id).await?;
+        mutate(&mut task)?;
+        self.repository.update(ctx, &task).await?;
+        Ok(task)
+    }
+
     /// Creates a new task from external issue metadata.
     ///
     /// # Errors
@@ -294,18 +307,12 @@ where
         ctx: &RequestContext,
         request: AssociateBranchRequest,
     ) -> TaskLifecycleResult<Task> {
-        let AssociateBranchRequest {
-            task_id,
-            provider,
-            repository,
-            branch_name,
-        } = request;
-
-        let branch_ref = BranchRef::from_parts(&provider, &repository, &branch_name)?;
-        let mut task = self.find_task_by_id_or_error(ctx, task_id).await?;
-        task.associate_branch(branch_ref, &*self.clock)?;
-        self.repository.update(ctx, &task).await?;
-        Ok(task)
+        let branch_ref =
+            BranchRef::from_parts(&request.provider, &request.repository, &request.branch_name)?;
+        self.load_mutate_persist(ctx, request.task_id, |task| {
+            task.associate_branch(branch_ref, &*self.clock)
+        })
+        .await
     }
 
     /// Associates a pull request with an existing task and transitions the
@@ -321,18 +328,15 @@ where
         ctx: &RequestContext,
         request: AssociatePullRequestRequest,
     ) -> TaskLifecycleResult<Task> {
-        let AssociatePullRequestRequest {
-            task_id,
-            provider,
-            repository,
-            pull_request_number,
-        } = request;
-
-        let pr_ref = PullRequestRef::from_parts(&provider, &repository, pull_request_number)?;
-        let mut task = self.find_task_by_id_or_error(ctx, task_id).await?;
-        task.associate_pull_request(pr_ref, &*self.clock)?;
-        self.repository.update(ctx, &task).await?;
-        Ok(task)
+        let pr_ref = PullRequestRef::from_parts(
+            &request.provider,
+            &request.repository,
+            request.pull_request_number,
+        )?;
+        self.load_mutate_persist(ctx, request.task_id, |task| {
+            task.associate_pull_request(pr_ref, &*self.clock)
+        })
+        .await
     }
 
     /// Transitions an existing task to a target state.
@@ -348,16 +352,11 @@ where
         ctx: &RequestContext,
         request: TransitionTaskRequest,
     ) -> TaskLifecycleResult<Task> {
-        let TransitionTaskRequest {
-            task_id,
-            target_state,
-        } = request;
-
-        let parsed_target_state = TaskState::from_str(target_state.as_str())?;
-        let mut task = self.find_task_by_id_or_error(ctx, task_id).await?;
-        task.transition_to(parsed_target_state, &*self.clock)?;
-        self.repository.update(ctx, &task).await?;
-        Ok(task)
+        let parsed_target_state = TaskState::from_str(request.target_state.as_str())?;
+        self.load_mutate_persist(ctx, request.task_id, |task| {
+            task.transition_to(parsed_target_state, &*self.clock)
+        })
+        .await
     }
 
     /// Retrieves all tasks linked to a branch reference.
