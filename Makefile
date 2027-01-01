@@ -35,28 +35,32 @@ TYPOS_CONFIG_BUILDER := uv tool run --python 3.14 --from \
 # The workflow contracts are pytest modules with one YAML dependency. Both are
 # pinned, and bytecode is not written: a mutation run that edits a module can
 # otherwise execute a stale `.pyc` whose mtime and size match the edit.
-WORKFLOW_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python 3.14 \
-	--with pytest==9.0.2 --with pyyaml==6.0.3 python -m pytest
+WORKFLOW_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 $(UV_GATE) tool --python 3.14 --from 'pytest==9.0.2' --with pyyaml==6.0.3 -- pytest
 # The validator for dated Rust audit exceptions. A variable so the command
 # tests can stand in for it and prove `rust-audit` runs it first.
-AUDIT_EXCEPTIONS ?= uv run scripts/rust_audit_exceptions.py
+AUDIT_EXCEPTIONS ?= $(UV_GATE) script -- scripts/rust_audit_exceptions.py
 # The audit-exception rule's tests need pytest alone.
-AUDIT_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python 3.14 \
-	--with pytest==9.0.2 python -m pytest
+AUDIT_PYTEST ?= PYTHONDONTWRITEBYTECODE=1 $(UV_GATE) tool --python 3.14 --from 'pytest==9.0.2' -- pytest
 FRONTEND_DIR ?= frontend-pwa
 FRONTEND_INSTALL_FLAGS ?=
 
+# Every uv call goes through the vendored helper, which cleans the environment,
+# uses the global uv cache, runs offline first and goes online at most once. See
+# https://github.com/leynos/shared-actions/tree/main/uv_gate for the contract.
+# Called directly: typos-config-builder at a release tag, which the spelling
+# baseline requires.
+UV_GATE ?= python3 scripts/uv_gate.py
 UV ?= uv
+# The helper finds uv on PATH, so a caller's UV=/path/to/uv is honoured by putting
+# that uv's directory first on PATH for every recipe.
+export PATH := $(if $(findstring /,$(UV)),$(patsubst %/,%,$(dir $(UV))):)$(PATH)
 YAMLLINT ?= yamllint
 ACTIONLINT ?= actionlint
-UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
 # The CV-005 CodeScene contracts live in shared-actions and run from a full
 # commit, so a fix is a pin bump. `.github/cv005.toml` holds this repository's
 # only parameters.
 CV005_CONTRACTS_REF ?= 88977798a5c3bae1549afb99642529488c665276
-CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
-	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
-	cv005-contracts
+CV005_CONTRACTS = $(UV_GATE) tool --python 3.13 --from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' -- cv005-contracts
 # The development build standard (concordat rule `rust-build-defaults`):
 # the parallel rustc frontend and, on Linux, the mold linker. An assigned
 # RUSTFLAGS replaces every `rustflags` table in .cargo/config.toml, so each
@@ -249,8 +253,7 @@ INTERROGATE_TARGETS ?= scripts tests
 # Level 2 prints a MISSED row per undocumented definition, which the
 # `interrogate` target fails on: the rounded percentage alone passes a lone gap.
 INTERROGATE_FLAGS ?= -vv --fail-under 100
-INTERROGATE = $(UV) tool run \
-	--from 'interrogate==$(INTERROGATE_VERSION)' interrogate
+INTERROGATE = $(UV_GATE) tool --from 'interrogate==$(INTERROGATE_VERSION)' -- interrogate
 
 # Interrogate rounds its percentage to one decimal, so `--fail-under 100` alone
 # passes a lone gap in a large repository; fail on any MISSED row as well.
@@ -302,16 +305,16 @@ nixie: ## Validate Mermaid diagrams
 	$(NIXIE) --no-sandbox
 
 local-k8s-up: ## Create local k3d preview environment
-	uv run scripts/local_k8s.py up
+	$(UV_GATE) script -- scripts/local_k8s.py up
 
 local-k8s-down: ## Delete local k3d preview environment
-	uv run scripts/local_k8s.py down
+	$(UV_GATE) script -- scripts/local_k8s.py down
 
 local-k8s-status: ## Show local preview environment status
-	uv run scripts/local_k8s.py status
+	$(UV_GATE) script -- scripts/local_k8s.py status
 
 local-k8s-logs: ## Tail application logs from preview environment
-	uv run scripts/local_k8s.py logs
+	$(UV_GATE) script -- scripts/local_k8s.py logs
 
 frontend-install: ## Install frontend workspace dependencies and browser tooling
 	cd $(FRONTEND_DIR) && $(BUN) install $(FRONTEND_INSTALL_FLAGS)
@@ -348,7 +351,7 @@ frontend-e2e: ## Run frontend browser-path tests
 # failure stopped the target, so 24 frontend advisories masked
 # RUSTSEC-2026-0258 for weeks. One failure must not hide another.
 audit: ## Audit frontend and Rust dependencies, reporting both
-	MAKE="$(MAKE)" uv run scripts/run_audits.py
+	MAKE="$(MAKE)" $(UV_GATE) script -- scripts/run_audits.py
 
 audit-node: ## Audit frontend dependencies for known vulnerabilities
 	cd $(FRONTEND_DIR) && $(BUN) run audit
