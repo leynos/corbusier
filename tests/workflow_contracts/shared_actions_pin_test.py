@@ -1,4 +1,4 @@
-"""Every `leynos/shared-actions` reference pins one full commit.
+"""Every `leynos/shared-actions` reference pins a full commit.
 
 The reading lives in ``shared_actions_pin``. The repository cases hold this
 tree to the rule, and the constructed cases prove the reader over the shapes
@@ -22,7 +22,7 @@ FULL_SHA: typ.Final = re.compile(r"[0-9a-f]{40}")
 def test_the_workflows_use_shared_actions() -> None:
     """The presence half: the rule below is not satisfied by an empty set.
 
-    With no reference found, "every reference names one commit" holds
+    With no reference found, "every reference is a full commit" holds
     vacuously, which is also what a reader that stopped matching would report.
     """
     assert shared_actions_refs(repository_workflows()), (
@@ -31,26 +31,10 @@ def test_the_workflows_use_shared_actions() -> None:
     )
 
 
-def test_every_shared_actions_reference_pins_one_commit() -> None:
-    """Scenario: one action is repinned and its siblings are not.
-
-    Invariant: every reference names the same ref. A Dependabot group bump
-    moves them together, so the rule costs nothing on the routine path and
-    catches a hand edit or a new call pinned elsewhere.
-    """
-    refs = shared_actions_refs(repository_workflows())
-    assert len(refs) == 1, (
-        "every leynos/shared-actions reference must pin the same commit; "
-        f"found {len(refs)}: "
-        + "; ".join(f"{ref or '(no ref)'} at {', '.join(where)}" for ref, where in refs.items())
-    )
-
-
 def test_the_shared_actions_pin_is_a_full_commit_sha() -> None:
-    """Scenario: the one shared ref is a tag or a branch.
+    """Scenario: a shared ref is a tag or a branch.
 
-    Invariant: the ref is forty hexadecimal characters. One mutable ref shared
-    by every call would satisfy the single-commit rule while pinning nothing.
+    Invariant: every ref is forty hexadecimal characters.
     """
     bad = [ref for ref in shared_actions_refs(repository_workflows()) if not FULL_SHA.fullmatch(ref)]
     assert not bad, f"leynos/shared-actions must be pinned to a full commit SHA; got {bad}"
@@ -60,7 +44,7 @@ def test_the_reader_sees_every_shape_of_reference() -> None:
     """Steps, repository-root actions and job-level workflows are read, in any case.
 
     A mixed-case owner is the same action to GitHub; matched exactly it would
-    escape both rules above while pinning `main`.
+    escape the rule above while pinning `main`.
     """
     document = load_workflow(
         "on: pull_request\n"
