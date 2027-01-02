@@ -1,0 +1,62 @@
+---
+name: Mutation testing
+
+# Thin caller of the shared mutation-testing reusable workflow; caller guide:
+# leynos/shared-actions docs/mutation-cargo-workflow.md. Scheduled runs mutate
+# only what changed in the last day; a manual run mutates everything. The
+# results are informational and gate nothing.
+'on':
+  schedule:
+    - cron: "7 5 * * *"  # Daily, 05:07 UTC
+  workflow_dispatch:
+
+# Default the token to no scopes; each job opts in explicitly.
+permissions: {}
+
+# Runs queue per ref rather than cancelling one another.
+concurrency:
+  group: mutation-testing-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    permissions:
+      contents: read
+      id-token: write  # OIDC workflow-source resolution
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
+    with:
+      paths: "src/"
+      extra-args: "--all-features --test-tool nextest"
+      install-mold: "true"
+      shard-count: 4
+      # The embedded PostgreSQL binaries need the libraries CI installs on 24.04.
+      runner: ubuntu-24.04
+      setup-commands: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends libssl-dev pkg-config libpq-dev libxml2 libgssapi-krb5-2
+        make prepare-pg-worker
+        make warm-postgres
+        echo "PG_EMBEDDED_WORKER=$HOME/.cargo/bin/pg_worker" >> "$GITHUB_ENV"
+        echo "PG_BINARY_CACHE_DIR=$HOME/.cache/pg-embedded/binaries" >> "$GITHUB_ENV"
+        cargo binstall --no-confirm --locked cargo-nextest@0.9.148
+
+  # Raise an issue when a scheduled run fails, and comment on it while it stays
+  # open. Only failed runs join the concurrency group, so that a passing run
+  # cannot displace the only report.
+  report-failure:
+    needs: [mutation]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-mutation-testing
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@cf35217c1372ad9ab76a841fb642b84ee3b98da7
+        with:
+          lane: mutation-testing
+          needs: ${{ toJSON(needs) }}
