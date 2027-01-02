@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read
       id-token: write  # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@124e252701c3fe8be910f79924f465a2e4cf401b
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
     with:
       paths: "src/"
       extra-args: "--all-features --test-tool nextest"
@@ -56,7 +56,7 @@ jobs:
       group: report-failure-mutation-testing
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@124e252701c3fe8be910f79924f465a2e4cf401b
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@cf35217c1372ad9ab76a841fb642b84ee3b98da7
         with:
           lane: mutation-testing
           needs: ${{ toJSON(needs) }}
