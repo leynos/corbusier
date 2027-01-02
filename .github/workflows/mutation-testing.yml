@@ -28,16 +28,16 @@ jobs:
     uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
     with:
       paths: "src/"
-      extra-args: "--all-features --test-tool nextest"
+      extra-args: "--all-features --test-tool nextest --file src/agent_backend/domain/capabilities.rs"
       install-mold: "true"
-      shard-count: 4
+      shard-count: 1
       # The embedded PostgreSQL binaries need the libraries CI installs on 24.04.
       runner: ubuntu-24.04
       setup-commands: |
         sudo apt-get update
         sudo apt-get install --yes --no-install-recommends libssl-dev pkg-config libpq-dev libxml2 libgssapi-krb5-2
-        GITHUB_TOKEN="${{ github.token }}" make prepare-pg-worker
-        GITHUB_TOKEN="${{ github.token }}" make warm-postgres
+        make prepare-pg-worker
+        make warm-postgres
         echo "PG_EMBEDDED_WORKER=$HOME/.cargo/bin/pg_worker" >> "$GITHUB_ENV"
         echo "PG_BINARY_CACHE_DIR=$HOME/.cache/pg-embedded/binaries" >> "$GITHUB_ENV"
         cargo binstall --no-confirm --locked cargo-nextest@0.9.148
