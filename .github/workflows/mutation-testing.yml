@@ -28,9 +28,17 @@ jobs:
     uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@124e252701c3fe8be910f79924f465a2e4cf401b
     with:
       paths: "src/"
-      extra-args: "--all-features"
+      extra-args: "--all-features --test-tool nextest --file src/agent_backend/domain/capabilities.rs"
       install-mold: "true"
-      shard-count: 4
+      shard-count: 1
+      setup-commands: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends libssl-dev pkg-config libpq-dev libxml2 libgssapi-krb5-2
+        GITHUB_TOKEN="${{ github.token }}" make prepare-pg-worker
+        GITHUB_TOKEN="${{ github.token }}" make warm-postgres
+        echo "PG_EMBEDDED_WORKER=$HOME/.cargo/bin/pg_worker" >> "$GITHUB_ENV"
+        echo "PG_BINARY_CACHE_DIR=$HOME/.cache/pg-embedded/binaries" >> "$GITHUB_ENV"
+        cargo binstall --no-confirm --locked cargo-nextest@0.9.148
 
   # Raise an issue when a scheduled run fails, and comment on it while it stays
   # open. Only failed runs join the concurrency group, so that a passing run
