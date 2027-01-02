@@ -28,9 +28,9 @@ jobs:
     uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
     with:
       paths: "src/"
-      extra-args: "--all-features --test-tool nextest --file src/agent_backend/domain/capabilities.rs"
+      extra-args: "--all-features --test-tool nextest"
       install-mold: "true"
-      shard-count: 1
+      shard-count: 4
       # The embedded PostgreSQL binaries need the libraries CI installs on 24.04.
       runner: ubuntu-24.04
       setup-commands: |
